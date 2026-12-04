@@ -22,7 +22,7 @@ Or from npm:
 paseo plugin add npm:paseo-plugin-tasks
 ```
 
-Requires Paseo 0.11.2 or later, and Node 24 or later on the daemon host (the store uses the built-in `node:sqlite` module).
+Requires Paseo 0.13.0 or later, and Node 24 or later on the daemon host (the store uses the built-in `node:sqlite` module).
 
 ## Quick start
 
