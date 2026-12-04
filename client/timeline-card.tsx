@@ -6,6 +6,7 @@ import {
 } from "@getpaseo/plugin/client";
 import { Icon, useRevealedText, useToast } from "@getpaseo/plugin/client/react-native";
 import {
+  Markdown,
   SettingsAction,
   SettingsCard,
   SettingsSection,
@@ -24,23 +25,11 @@ import {
 import { tasksSettings } from "../shared/settings";
 import { PriorityBadge, StatusBadge, StatusIcon } from "./badges";
 
-export function TaskTimelineTextItem({
-  item,
-  theme,
-}: PluginTimelineItemProps<TaskTextData>) {
+export function TaskTimelineTextItem({ item }: PluginTimelineItemProps<TaskTextData>) {
   const revealed = useRevealedText(item.data.text, item.data.phase);
   return (
     <View style={{ paddingVertical: 4 }}>
-      <Text
-        selectable
-        style={{
-          color: theme.colors.foreground,
-          fontSize: 14,
-          lineHeight: 20,
-        }}
-      >
-        {revealed}
-      </Text>
+      <Markdown>{revealed}</Markdown>
     </View>
   );
 }
