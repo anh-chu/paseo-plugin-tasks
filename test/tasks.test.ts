@@ -1371,6 +1371,54 @@ describe("paseo-plugin-tasks", () => {
       expect(store.tasks.getTask(task!.id)?.status).toBe("todo");
     });
 
+    it.each([
+      { name: "pending request arriving during creation", resolveBeforeInsert: false, expectWaiting: true },
+      { name: "request resolved before the card exists", resolveBeforeInsert: true, expectWaiting: false },
+    ])("keeps Needs you accurate: $name", async ({ resolveBeforeInsert, expectWaiting }) => {
+      const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
+      domain.updateProject({ projectId: project.id, autoCreateSessions: true });
+      // A refresh whose result we release by hand, so lifecycle events can
+      // run inside the window between auto-create starting and inserting.
+      let release: (snapshot: unknown) => void = () => {};
+      const deferred = new Promise((resolve) => { release = resolve; });
+      mockPaseo.agents.ref = vi.fn(() => ({
+        refresh: vi.fn(() => deferred),
+      })) as never;
+
+      fire("agent.created", { agent: agentRef("sess-wait") });
+      // Let the fire-and-forget auto-create reach its pending refresh.
+      await Promise.resolve();
+      fire("agent.permission_requested", { agent: agentRef("sess-wait"), request: {} });
+      if (resolveBeforeInsert) {
+        fire("agent.permission_resolved", { agent: agentRef("sess-wait"), requestId: "r1" });
+      }
+      release(sessionSnapshot({ id: "sess-wait" }));
+
+      const [task] = await vi.waitFor(() => {
+        const tasks = store.tasks.listTasks({ projectId: project.id });
+        expect(tasks).toHaveLength(1);
+        return tasks;
+      });
+      expect(store.tasks.getTask(task!.id)?.attention).toBe(
+        expectWaiting ? "waiting" : null,
+      );
+      // One card, one session, in either case.
+      expect(store.tasks.listTaskThreads(task!.id).map((t) => t.threadId)).toEqual(["sess-wait"]);
+    });
+
+    it("keeps the existing waiting flow after the card exists", async () => {
+      const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
+      domain.updateProject({ projectId: project.id, autoCreateSessions: true });
+      refreshWith(sessionSnapshot({ id: "sess-wait" }));
+      await autoCreateSessionTask(store, agentRef("sess-wait"), mockPaseo as never);
+      const [task] = store.tasks.listTasks({ projectId: project.id });
+
+      fire("agent.permission_requested", { agent: agentRef("sess-wait"), request: {} });
+      expect(store.tasks.getTask(task!.id)?.attention).toBe("waiting");
+      fire("agent.permission_resolved", { agent: agentRef("sess-wait"), requestId: "r1" });
+      expect(store.tasks.getTask(task!.id)?.attention).toBeNull();
+    });
+
     it("sets and shows auto-create sessions through the CLI", async () => {
       const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
       const on = await runTasksCli(["project", "update", "AUTO", "--auto-create-sessions", "on"], store, domain);

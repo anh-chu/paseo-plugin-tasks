@@ -1874,6 +1874,13 @@ export function createTasksStore(db: PluginDatabase) {
     return thread;
   }
 
+  // A session can request a permission while its task-thread row does not
+  // exist yet (auto-create inserts that row only after a daemon refresh),
+  // and the waiting UPDATE below matches nothing then. Remember the request
+  // so the row starts waiting when it is inserted; a resolution clears the
+  // memory, so a resolved request is never restored.
+  const pendingWaitingByThread = new Map<string, string>();
+
   function upsertTaskThread(input: UpsertTaskThreadInput): TaskThread {
     requireTask(input.taskId);
     const id = createUlid();
@@ -1915,6 +1922,13 @@ export function createTasksStore(db: PluginDatabase) {
     );
     const thread = getTaskThreadByThreadId(input.taskId, input.threadId);
     if (!thread) throw new Error("Task thread upsert failed");
+    const pendingWaiting = pendingWaitingByThread.get(input.threadId);
+    if (pendingWaiting !== undefined) {
+      pendingWaitingByThread.delete(input.threadId);
+      db.prepare<[string, string]>(
+        "UPDATE task_threads SET waiting_since = ? WHERE id = ?",
+      ).run(pendingWaiting, thread.id);
+    }
     return thread;
   }
 
@@ -2015,9 +2029,15 @@ export function createTasksStore(db: PluginDatabase) {
   }
 
   function setTaskThreadsWaiting(threadId: string, waiting: boolean): void {
-    db.prepare<[string | null, string]>(
+    const timestamp = nowIso();
+    const updated = db.prepare<[string | null, string]>(
       "UPDATE task_threads SET waiting_since = ? WHERE thread_id = ?",
-    ).run(waiting ? nowIso() : null, threadId);
+    ).run(waiting ? timestamp : null, threadId);
+    if (waiting && updated.changes === 0) {
+      pendingWaitingByThread.set(threadId, timestamp);
+    } else {
+      pendingWaitingByThread.delete(threadId);
+    }
   }
 
   function listUnfinishedTaskThreads(): TaskThread[] {
