@@ -2671,31 +2671,28 @@ export async function autoCreateSessionTask(
 ): Promise<void> {
   if (agent.parentAgentId) return;
   if (store.tasks.listTaskThreadsByThreadId(agent.id).length > 0) return;
+  const projects = store.tasks.listProjects();
   // Cheap local gate first: no project wants cards, no daemon round trip.
-  if (!store.tasks.listProjects().some((p) => p.autoCreateSessions)) return;
-  let refreshed: Awaited<
-    ReturnType<ReturnType<PaseoApi["agents"]["ref"]>["refresh"]>
-  > | null;
-  try {
-    refreshed = await paseo.agents.ref(agent.id).refresh();
-  } catch (error) {
+  if (!projects.some((p) => p.autoCreateSessions)) return;
+  const refreshed = await paseo.agents.ref(agent.id).refresh().catch((error: unknown) => {
     console.error("Tasks: session refresh for auto-create failed:", error);
-    return;
-  }
+    return null;
+  });
   if (!refreshed?.agent) return;
-  const labels = refreshed.agent.labels;
+  const snapshot = refreshed.agent;
+  const labels = snapshot.labels;
   if (labels?.taskId || labels?.taskKey) return;
   const projectKey = refreshed.project?.projectKey;
   if (!projectKey) return;
-  const project = store.tasks
-    .listProjects()
-    .find((p) => p.linkedBbProjectId === projectKey && p.autoCreateSessions);
+  const project = projects.find(
+    (p) => p.linkedBbProjectId === projectKey && p.autoCreateSessions,
+  );
   if (!project) return;
 
-  const title = refreshed.agent.title?.trim() || `Agent ${agent.id.slice(0, 8)}`;
+  const title = snapshot.title?.trim() || `Agent ${agent.id.slice(0, 8)}`;
   const liveStatus = mapAgentStatusToLiveStatus(
-    refreshed.agent.status,
-    refreshed.agent.archivedAt,
+    snapshot.status,
+    snapshot.archivedAt,
   );
   store.transaction(() => {
     // Re-checked inside the transaction: repeated lifecycle events, or a
@@ -2708,7 +2705,7 @@ export async function autoCreateSessionTask(
     store.tasks.upsertTaskThread({
       taskId: created.id,
       threadId: agent.id,
-      workspaceId: refreshed?.agent.workspaceId ?? null,
+      workspaceId: snapshot.workspaceId ?? null,
       presetName: MANUAL_PRESET_NAME,
       title,
       liveStatus,
