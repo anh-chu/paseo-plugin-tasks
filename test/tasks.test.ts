@@ -1450,6 +1450,39 @@ describe("paseo-plugin-tasks", () => {
       expect(store.tasks.getTask(created.task.id)?.attention).toBeNull();
     });
 
+    it("follows the setting as it is during the refresh, not before it", async () => {
+      const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
+      domain.updateProject({ projectId: project.id, autoCreateSessions: true });
+      let release: (snapshot: unknown) => void = () => {};
+      const deferred = new Promise((resolve) => { release = resolve; });
+      mockPaseo.agents.ref = vi.fn(() => ({
+        refresh: vi.fn(() => deferred),
+      })) as never;
+
+      fire("agent.created", { agent: agentRef("sess-toggle") });
+      await Promise.resolve();
+      // The user turns the setting off while the refresh is in flight.
+      domain.updateProject({ projectId: project.id, autoCreateSessions: false });
+      release(sessionSnapshot({ id: "sess-toggle" }));
+      await vi.waitFor(async () => {
+        await Promise.resolve();
+        expect(store.tasks.listTasks({ projectId: project.id })).toHaveLength(0);
+      });
+    });
+
+    it("gives no card to a session that already closed", async () => {
+      const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
+      domain.updateProject({ projectId: project.id, autoCreateSessions: true });
+      for (const closed of [
+        { archivedAt: "2026-12-10T00:00:00Z", status: "idle" },
+        { archivedAt: null, status: "closed" },
+      ]) {
+        refreshWith(sessionSnapshot({ id: "sess-dead", ...closed }));
+        await autoCreateSessionTask(store, agentRef("sess-dead"), mockPaseo as never);
+      }
+      expect(store.tasks.listTasks({ projectId: project.id })).toHaveLength(0);
+    });
+
     it("sets and shows auto-create sessions through the CLI", async () => {
       const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
       const on = await runTasksCli(["project", "update", "AUTO", "--auto-create-sessions", "on"], store, domain);

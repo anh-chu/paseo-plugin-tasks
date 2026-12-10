@@ -2691,9 +2691,11 @@ export async function autoCreateSessionTask(
     if (labels?.taskId || labels?.taskKey) return;
     const projectKey = refreshed.project?.projectKey;
     if (!projectKey) return;
-    const project = projects.find(
-      (p) => p.linkedBbProjectId === projectKey && p.autoCreateSessions,
-    );
+    // Re-read after the refresh: the setting or link may have changed while
+    // it was in flight, and the card must follow the current flags.
+    const project = store.tasks
+      .listProjects()
+      .find((p) => p.linkedBbProjectId === projectKey && p.autoCreateSessions);
     if (!project) return;
 
     const title = snapshot.title?.trim() || `Agent ${agent.id.slice(0, 8)}`;
@@ -2701,6 +2703,9 @@ export async function autoCreateSessionTask(
       snapshot.status,
       snapshot.archivedAt,
     );
+    // A session that already closed has nothing to track; its card would be
+    // dead clutter whose terminal thread could still trigger auto-start.
+    if (liveStatus === "completed") return;
     store.transaction(() => {
       // Re-checked inside the transaction: repeated lifecycle events, or a
       // dispatch landing while the session refreshed, must not duplicate.
