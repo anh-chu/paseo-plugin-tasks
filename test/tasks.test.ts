@@ -1483,6 +1483,34 @@ describe("paseo-plugin-tasks", () => {
       expect(store.tasks.listTasks({ projectId: project.id })).toHaveLength(0);
     });
 
+    it("keeps the auto-create window open while another pass for the same session is in flight", async () => {
+      const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
+      domain.updateProject({ projectId: project.id, autoCreateSessions: true });
+      // Two passes start for the same session (repeated agent.created), each
+      // awaiting its own refresh; the hand-controlled queue releases them in
+      // order.
+      const releases: Array<(snapshot: unknown) => void> = [];
+      mockPaseo.agents.ref = vi.fn(() => ({
+        refresh: vi.fn(() => new Promise((resolve) => { releases.push(resolve); })),
+      })) as never;
+
+      const pass1 = autoCreateSessionTask(store, agentRef("sess-overlap"), mockPaseo as never);
+      const pass2 = autoCreateSessionTask(store, agentRef("sess-overlap"), mockPaseo as never);
+      expect(releases).toHaveLength(2);
+
+      // The first pass learns nothing from its refresh and exits early; the
+      // window must stay open for the second pass.
+      releases[0]?.(null);
+      await new Promise((resolve) => setImmediate(resolve));
+      fire("agent.permission_requested", { agent: agentRef("sess-overlap"), request: {} });
+      releases[1]?.(sessionSnapshot({ id: "sess-overlap" }));
+      await Promise.all([pass1, pass2]);
+
+      const tasks = store.tasks.listTasks({ projectId: project.id });
+      expect(tasks).toHaveLength(1);
+      expect(store.tasks.getTask(tasks[0]!.id)?.attention).toBe("waiting");
+    });
+
     it("sets and shows auto-create sessions through the CLI", async () => {
       const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
       const on = await runTasksCli(["project", "update", "AUTO", "--auto-create-sessions", "on"], store, domain);
