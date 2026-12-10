@@ -1232,9 +1232,14 @@ describe("paseo-plugin-tasks", () => {
     });
     // Refresh returns the snapshot a daemon would have for a brand-new
     // top-level session in the linked Paseo project.
+    let refreshCalls = 0;
     const refreshWith = (snapshot: unknown) => {
+      refreshCalls = 0;
       mockPaseo.agents.ref = vi.fn(() => ({
-        refresh: vi.fn(async () => snapshot),
+        refresh: vi.fn(async () => {
+          refreshCalls += 1;
+          return snapshot;
+        }),
       })) as never;
     };
     const sessionSnapshot = (extra: Record<string, unknown> = {}) => ({
@@ -1279,6 +1284,8 @@ describe("paseo-plugin-tasks", () => {
         }
         refreshWith(sessionSnapshot({ id: `sess-${enabled}` }));
         await autoCreateSessionTask(store, agentRef(`sess-${enabled}`), mockPaseo as never);
+        // With the setting off everywhere, no daemon round trip is spent.
+        expect(refreshCalls).toBe(enabled ? 1 : 0);
 
         const tasks = store.tasks.listTasks({ projectId: project.id });
         expect(tasks).toHaveLength(enabled ? 1 : 0);
@@ -1311,6 +1318,17 @@ describe("paseo-plugin-tasks", () => {
       const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
       domain.updateProject({ projectId: project.id, autoCreateSessions: true });
       refreshWith(sessionSnapshot());
+      // An already-tracked session: attached to an existing task beforehand.
+      const existing = domain.createTask({ projectId: project.id, title: "Taken", status: "todo" });
+      if (!existing.ok) throw new Error("task creation failed");
+      store.tasks.upsertTaskThread({
+        taskId: existing.task.id,
+        threadId: "sess-attached",
+        workspaceId: null,
+        presetName: "Attached",
+        title: "Taken",
+        liveStatus: "idle",
+      });
 
       // Subagents never get cards.
       await autoCreateSessionTask(store, agentRef("sess-sub", { parentAgentId: "agent-lead" }), mockPaseo as never);
@@ -1324,11 +1342,12 @@ describe("paseo-plugin-tasks", () => {
       // Already-tracked sessions stay on their existing task.
       refreshWith(sessionSnapshot({ id: "sess-attached" }));
       await autoCreateSessionTask(store, agentRef("sess-attached"), mockPaseo as never);
-      expect(store.tasks.listTasks({ projectId: project.id })).toHaveLength(1);
+      expect(store.tasks.listTasks({ projectId: project.id }).map((t) => t.title)).toEqual(["Taken"]);
+      expect(store.tasks.listTaskThreads(existing.task.id).map((t) => t.threadId)).toEqual(["sess-attached"]);
 
       refreshWith(sessionSnapshot());
       await autoCreateSessionTask(store, agentRef("sess-fresh"), mockPaseo as never);
-      expect(store.tasks.listTasks({ projectId: project.id })).toHaveLength(2);
+      expect(store.tasks.listTasks({ projectId: project.id }).map((t) => t.title).sort()).toEqual(["Fix login flow", "Taken"]);
     });
 
     it("wires the agent.created lifecycle hook to auto-create", async () => {

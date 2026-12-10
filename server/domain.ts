@@ -2671,15 +2671,18 @@ export async function autoCreateSessionTask(
 ): Promise<void> {
   if (agent.parentAgentId) return;
   if (store.tasks.listTaskThreadsByThreadId(agent.id).length > 0) return;
+  // Cheap local gate first: no project wants cards, no daemon round trip.
+  if (!store.tasks.listProjects().some((p) => p.autoCreateSessions)) return;
   let refreshed: Awaited<
     ReturnType<ReturnType<PaseoApi["agents"]["ref"]>["refresh"]>
   > | null;
   try {
     refreshed = await paseo.agents.ref(agent.id).refresh();
-  } catch {
+  } catch (error) {
+    console.error("Tasks: session refresh for auto-create failed:", error);
     return;
   }
-  if (!refreshed) return;
+  if (!refreshed?.agent) return;
   const labels = refreshed.agent.labels;
   if (labels?.taskId || labels?.taskKey) return;
   const projectKey = refreshed.project?.projectKey;
@@ -2705,7 +2708,7 @@ export async function autoCreateSessionTask(
     store.tasks.upsertTaskThread({
       taskId: created.id,
       threadId: agent.id,
-      workspaceId: refreshed.agent.workspaceId ?? null,
+      workspaceId: refreshed?.agent.workspaceId ?? null,
       presetName: MANUAL_PRESET_NAME,
       title,
       liveStatus,
