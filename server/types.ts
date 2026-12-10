@@ -36,6 +36,8 @@ export interface Project {
   stages: string[];
   // Moving a task into Todo delegates it with this preset; null turns it off.
   autoStartPresetId: string | null;
+  // Attach a new top-level Paseo session in the linked project to a new task.
+  autoCreateSessions: boolean;
   createdAt: string;
 }
 
@@ -165,6 +167,7 @@ export interface UpdateProjectInput {
   linkedBbProjectId?: string | null;
   stages?: readonly string[];
   autoStartPresetId?: string | null;
+  autoCreateSessions?: boolean;
 }
 
 export interface CreateTaskInput {

@@ -1,6 +1,7 @@
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 type PaseoApi = PluginHandlerContext["paseo"];
 import type {
+  PluginHookAgent,
   PluginLifecycleEvents,
   PluginServerContext,
 } from "@getpaseo/plugin/server";
@@ -954,6 +955,7 @@ export function createDomainHandlers(
       folderId?: string | null;
       linkedBbProjectId?: string | null;
       stages?: string[];
+      autoCreateSessions?: boolean;
     }) {
       const { projectId, ...changes } = input;
       const project = store.tasks.updateProject(projectId, changes);
@@ -2656,6 +2658,67 @@ export async function sweepStoppedTasks(store: TasksApiStore, paseo: PaseoApi, n
   }
 }
 
+// A new top-level session in a linked Paseo project gets its own task, with
+// the session attached to it, when the project turns on auto-create. The
+// lifecycle payload carries neither the Paseo project nor the create-time
+// labels, so refresh the session: labels are how a session Tasks itself
+// dispatched is recognized (its thread record is written only after the
+// agent exists, so it can look untracked here).
+export async function autoCreateSessionTask(
+  store: TasksApiStore,
+  agent: PluginHookAgent,
+  paseo: PaseoApi,
+): Promise<void> {
+  if (agent.parentAgentId) return;
+  if (store.tasks.listTaskThreadsByThreadId(agent.id).length > 0) return;
+  let refreshed: Awaited<
+    ReturnType<ReturnType<PaseoApi["agents"]["ref"]>["refresh"]>
+  > | null;
+  try {
+    refreshed = await paseo.agents.ref(agent.id).refresh();
+  } catch {
+    return;
+  }
+  if (!refreshed) return;
+  const labels = refreshed.agent.labels;
+  if (labels?.taskId || labels?.taskKey) return;
+  const projectKey = refreshed.project?.projectKey;
+  if (!projectKey) return;
+  const project = store.tasks
+    .listProjects()
+    .find((p) => p.linkedBbProjectId === projectKey && p.autoCreateSessions);
+  if (!project) return;
+
+  const title = refreshed.agent.title?.trim() || `Agent ${agent.id.slice(0, 8)}`;
+  const liveStatus = mapAgentStatusToLiveStatus(
+    refreshed.agent.status,
+    refreshed.agent.archivedAt,
+  );
+  store.transaction(() => {
+    // Re-checked inside the transaction: repeated lifecycle events, or a
+    // dispatch landing while the session refreshed, must not duplicate.
+    if (store.tasks.listTaskThreadsByThreadId(agent.id).length > 0) return;
+    const created = store.tasks.createTask({
+      projectId: project.id,
+      title,
+    });
+    store.tasks.upsertTaskThread({
+      taskId: created.id,
+      threadId: agent.id,
+      workspaceId: refreshed.agent.workspaceId ?? null,
+      presetName: MANUAL_PRESET_NAME,
+      title,
+      liveStatus,
+    });
+    store.tasks.createComment({
+      taskId: created.id,
+      kind: "system",
+      authorName: SYSTEM_AUTHOR_NAME,
+      body: "Created automatically for a new session in this project and attached to it.",
+    });
+  });
+}
+
 export function registerLifecycleHooks(
   server: PluginServerContext,
   store: TasksApiStore,
@@ -2666,6 +2729,9 @@ export function registerLifecycleHooks(
     onPaseoCaptured(paseo);
     if (agent.parentAgentId) store.tasks.recordAgentParent(agent.id, agent.parentAgentId);
     transitionTrackedThread(store, agent.id, "starting");
+    autoCreateSessionTask(store, agent, paseo).catch((error: unknown) => {
+      console.error("Tasks: auto-create for new session failed:", error);
+    });
   });
 
   server.on("agent.turn_started", ({ agent }, { paseo }) => {

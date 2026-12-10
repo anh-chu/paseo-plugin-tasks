@@ -7,6 +7,7 @@ import { buildTasksInstructions } from "../shared/constants";
 import { startTasksBridge } from "../server/bridge";
 import { runTasksCli } from "../server/cli-runner";
 import {
+  autoCreateSessionTask,
   createApiStore,
   createDomainHandlers,
   reconcileOnFirstCapture,
@@ -1211,6 +1212,158 @@ describe("paseo-plugin-tasks", () => {
         valid: true,
         phase: "complete",
       },
+    });
+  });
+
+  describe("auto-create tasks for new sessions", () => {
+    type Handler = (event: unknown, context: unknown) => unknown;
+    const hooks = new Map<string, Handler>();
+    const originalRef = mockPaseo.agents.ref;
+    const fire = (name: string, event: unknown) =>
+      hooks.get(name)!(event, { paseo: mockPaseo, signal: new AbortController().signal });
+    const agentRef = (id: string, extra: Record<string, unknown> = {}) => ({
+      id,
+      workspaceId: "wks_new",
+      parentAgentId: null,
+      provider: "claude",
+      cwd: "/tmp/demo-repo",
+      title: "Fresh session",
+      ...extra,
+    });
+    // Refresh returns the snapshot a daemon would have for a brand-new
+    // top-level session in the linked Paseo project.
+    const refreshWith = (snapshot: unknown) => {
+      mockPaseo.agents.ref = vi.fn(() => ({
+        refresh: vi.fn(async () => snapshot),
+      })) as never;
+    };
+    const sessionSnapshot = (extra: Record<string, unknown> = {}) => ({
+      agent: {
+        id: "sess-1",
+        workspaceId: "wks_new",
+        provider: "claude",
+        status: "running",
+        title: "Fix login flow",
+        cwd: "/tmp/demo-repo",
+        archivedAt: null,
+        labels: {},
+        ...extra,
+      },
+      project: { projectKey: "prj_demo123" },
+    });
+
+    afterEach(() => {
+      mockPaseo.agents.ref = originalRef;
+    });
+
+    beforeEach(() => {
+      hooks.clear();
+      registerLifecycleHooks(
+        { on: (name: string, handler: Handler) => hooks.set(name, handler) } as never,
+        store,
+        () => {},
+      );
+    });
+
+    it.each([false, true])(
+      "creates one attached card for a new top-level session when the setting is %s",
+      async (enabled) => {
+        const project = domain.createProject({
+          name: "Auto",
+          prefix: enabled ? "AUY" : "AUX",
+          color: "blue",
+          linkedBbProjectId: "prj_demo123",
+        }).project;
+        if (enabled) {
+          domain.updateProject({ projectId: project.id, autoCreateSessions: true });
+        }
+        refreshWith(sessionSnapshot({ id: `sess-${enabled}` }));
+        await autoCreateSessionTask(store, agentRef(`sess-${enabled}`), mockPaseo as never);
+
+        const tasks = store.tasks.listTasks({ projectId: project.id });
+        expect(tasks).toHaveLength(enabled ? 1 : 0);
+        if (!enabled) return;
+        const [task] = tasks;
+        expect(task).toMatchObject({ title: "Fix login flow", status: "backlog", idea: false });
+        const threads = store.tasks.listTaskThreads(task!.id);
+        expect(threads.map((t) => t.threadId)).toEqual([`sess-${enabled}`]);
+        expect(threads[0]).toMatchObject({ presetName: "Attached", liveStatus: "working" });
+        const bodies = (await domain.listComments({ taskId: task!.id }, null)).comments
+          .filter((c) => c.kind === "system")
+          .map((c) => c.body);
+        expect(bodies.some((b) => b.includes("Created automatically"))).toBe(true);
+      },
+    );
+
+    it("does not duplicate a card when the same session is seen again", async () => {
+      const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
+      domain.updateProject({ projectId: project.id, autoCreateSessions: true });
+      refreshWith(sessionSnapshot());
+      await autoCreateSessionTask(store, agentRef("sess-1"), mockPaseo as never);
+      await autoCreateSessionTask(store, agentRef("sess-1"), mockPaseo as never);
+      fire("agent.created", { agent: agentRef("sess-1") });
+      await vi.waitFor(() => {
+        expect(store.tasks.listTasks({ projectId: project.id })).toHaveLength(1);
+      });
+    });
+
+    it("skips subagents, tracked sessions, Tasks-dispatched sessions, and sessions outside the linked project", async () => {
+      const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
+      domain.updateProject({ projectId: project.id, autoCreateSessions: true });
+      refreshWith(sessionSnapshot());
+
+      // Subagents never get cards.
+      await autoCreateSessionTask(store, agentRef("sess-sub", { parentAgentId: "agent-lead" }), mockPaseo as never);
+      // Sessions Tasks itself dispatched carry task labels even before their
+      // thread record is written.
+      refreshWith(sessionSnapshot({ labels: { taskId: "t1", taskKey: "PROD-1" } }));
+      await autoCreateSessionTask(store, agentRef("sess-task"), mockPaseo as never);
+      // Sessions in another Paseo project get no card here.
+      refreshWith({ agent: sessionSnapshot().agent, project: { projectKey: "prj_other" } });
+      await autoCreateSessionTask(store, agentRef("sess-elsewhere"), mockPaseo as never);
+      // Already-tracked sessions stay on their existing task.
+      refreshWith(sessionSnapshot({ id: "sess-attached" }));
+      await autoCreateSessionTask(store, agentRef("sess-attached"), mockPaseo as never);
+      expect(store.tasks.listTasks({ projectId: project.id })).toHaveLength(1);
+
+      refreshWith(sessionSnapshot());
+      await autoCreateSessionTask(store, agentRef("sess-fresh"), mockPaseo as never);
+      expect(store.tasks.listTasks({ projectId: project.id })).toHaveLength(2);
+    });
+
+    it("wires the agent.created lifecycle hook to auto-create", async () => {
+      const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
+      domain.updateProject({ projectId: project.id, autoCreateSessions: true });
+      refreshWith(sessionSnapshot());
+      fire("agent.created", { agent: agentRef("sess-hook") });
+      await vi.waitFor(() => {
+        expect(store.tasks.listTasks({ projectId: project.id }).map((t) => t.title)).toEqual(["Fix login flow"]);
+      });
+    });
+
+    it("does not dispatch a second agent when the auto-created card moves to Todo with auto-start on", async () => {
+      const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
+      domain.updateProject({ projectId: project.id, autoCreateSessions: true, autoStartPresetId: domain.listPresets().presets[0]!.id });
+      refreshWith(sessionSnapshot());
+      await autoCreateSessionTask(store, agentRef("sess-1"), mockPaseo as never);
+      const [task] = store.tasks.listTasks({ projectId: project.id });
+      domain.boardMove({ taskId: task!.id, status: "todo" });
+      expect(createdWorkspaces).toEqual([]);
+      expect(store.tasks.getTask(task!.id)?.status).toBe("todo");
+    });
+
+    it("sets and shows auto-create sessions through the CLI", async () => {
+      const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
+      const on = await runTasksCli(["project", "update", "AUTO", "--auto-create-sessions", "on"], store, domain);
+      expect(on.exitCode).toBe(0);
+      expect(store.tasks.getProject(project.id)?.autoCreateSessions).toBe(true);
+      const shown = await runTasksCli(["project", "show", "AUTO"], store, domain);
+      expect(shown.stdout).toContain("Auto-create sessions  On");
+      const off = await runTasksCli(["project", "update", "AUTO", "--auto-create-sessions", "off"], store, domain);
+      expect(off.exitCode).toBe(0);
+      expect(store.tasks.getProject(project.id)?.autoCreateSessions).toBe(false);
+      const bad = await runTasksCli(["project", "update", "AUTO", "--auto-create-sessions", "sometimes"], store, domain);
+      expect(bad.exitCode).not.toBe(0);
     });
   });
 });

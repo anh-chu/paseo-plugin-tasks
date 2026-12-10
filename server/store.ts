@@ -73,6 +73,7 @@ interface ProjectRow {
   linked_bb_project_id: string | null;
   stages: string | null;
   auto_start_preset_id: string | null;
+  auto_create_sessions: number;
   created_at: string;
 }
 
@@ -384,6 +385,7 @@ function projectFromRow(row: ProjectRow): Project {
     linkedBbProjectId: row.linked_bb_project_id,
     stages: row.stages ? (JSON.parse(row.stages) as string[]) : [],
     autoStartPresetId: row.auto_start_preset_id ?? null,
+    autoCreateSessions: row.auto_create_sessions === 1,
     createdAt: row.created_at,
   };
 }
@@ -810,13 +812,14 @@ export function createTasksStore(db: PluginDatabase) {
         string | null,
         string | null,
         string | null,
+        number,
         string,
       ]
     >(
       `
       UPDATE projects
       SET name = ?, prefix = ?, color = ?, folder_id = ?, linked_bb_project_id = ?,
-        stages = ?, auto_start_preset_id = ?
+        stages = ?, auto_start_preset_id = ?, auto_create_sessions = ?
       WHERE id = ?
     `,
     ).run(
@@ -835,6 +838,11 @@ export function createTasksStore(db: PluginDatabase) {
         : validateLinkedProjectId(input.linkedBbProjectId),
       validateStages(input.stages ?? current.stages),
       input.autoStartPresetId === undefined ? current.autoStartPresetId : input.autoStartPresetId,
+      (input.autoCreateSessions === undefined
+        ? current.autoCreateSessions
+        : input.autoCreateSessions)
+        ? 1
+        : 0,
       id,
     );
     return requireProject(id);

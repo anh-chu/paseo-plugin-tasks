@@ -64,6 +64,7 @@ export const projectSchema = z
     linkedBbProjectId: nonBlankStringSchema.nullable(),
     stages: z.array(z.string()).default([]),
     autoStartPresetId: idSchema.nullable().default(null),
+    autoCreateSessions: z.boolean().default(false),
     createdAt: z.string(),
   })
   .strict();
@@ -286,6 +287,7 @@ export const updateProjectInputSchema = z
     linkedBbProjectId: nonBlankStringSchema.nullable().optional(),
     stages: z.array(z.string()).optional(),
     autoStartPresetId: idSchema.nullable().optional(),
+    autoCreateSessions: z.boolean().optional(),
   })
   .strict()
   .refine(
@@ -295,7 +297,8 @@ export const updateProjectInputSchema = z
       input.folderId !== undefined ||
       input.linkedBbProjectId !== undefined ||
       input.stages !== undefined ||
-      input.autoStartPresetId !== undefined,
+      input.autoStartPresetId !== undefined ||
+      input.autoCreateSessions !== undefined,
     { message: "at least one project field must be updated" },
   );
 

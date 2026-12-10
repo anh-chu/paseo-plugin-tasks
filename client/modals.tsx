@@ -610,6 +610,16 @@ export function ManageModal({
     }
   }
 
+  async function handleAutoCreateSessions(project: Project, enabled: boolean) {
+    if (project.autoCreateSessions === enabled) return;
+    try {
+      await updateProject({ projectId: project.id, autoCreateSessions: enabled });
+      invalidateAll();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   async function handleSaveStages(project: Project) {
     const draft = stageDrafts[project.id];
     if (draft === undefined) return;
@@ -941,6 +951,54 @@ export function ManageModal({
                         })}
                       </View>
                     </View>
+
+                    {p.linkedBbProjectId ? (
+                      <View style={{ gap: 4 }}>
+                        <Text
+                          style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}
+                        >
+                          Automatically create tasks for new sessions
+                        </Text>
+                        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+                          {[
+                            { enabled: false, name: "Off" },
+                            { enabled: true, name: "On" },
+                          ].map((option) => {
+                            const active = p.autoCreateSessions === option.enabled;
+                            return (
+                              <Pressable
+                                key={option.name}
+                                accessibilityRole="button"
+                                accessibilityState={{ selected: active }}
+                                onPress={() =>
+                                  void handleAutoCreateSessions(p, option.enabled)
+                                }
+                                style={{
+                                  paddingHorizontal: 8,
+                                  paddingVertical: 4,
+                                  borderRadius: 6,
+                                  backgroundColor: active
+                                    ? theme.colors.accent
+                                    : theme.colors.surface1,
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    color: active
+                                      ? theme.colors.accentForeground
+                                      : theme.colors.foregroundMuted,
+                                    fontSize: 11,
+                                    fontWeight: active ? "700" : "400",
+                                  }}
+                                >
+                                  {option.name}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    ) : null}
                   </View>
                 ))}
               </View>

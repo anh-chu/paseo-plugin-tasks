@@ -253,7 +253,7 @@ const HELP_TEXT = `Usage: paseo-tasks <command> [options]
 
 Commands:
   status                              Show the installed Tasks plugin name and version
-  project create|list|show|update     Manage tracker projects, prefixes, Paseo project links, stages (--stages "A,B,C", "" turns off), and auto-start (--auto-start <preset> | off)
+  project create|list|show|update     Manage tracker projects, prefixes, Paseo project links, stages (--stages "A,B,C", "" turns off), auto-start (--auto-start <preset> | off), and auto-create sessions (--auto-create-sessions on | off)
   folder create|list|update|delete    Organize tracker projects into folders
   create                              Create a task (--project, --title, --description, --priority, --due, --label, --parent, --attach)
   context                             Show this folder's project, this session's tasks, and open tasks to pick from
@@ -540,6 +540,7 @@ export async function runTasksCli(
               ...(project.autoStartPresetId
                 ? [["Auto-start", domain.listPresets().presets.find((p) => p.id === project.autoStartPresetId)?.name ?? project.autoStartPresetId] as const]
                 : []),
+              ["Auto-create sessions", project.autoCreateSessions ? "On" : "Off"],
               ["Next task", `${project.prefix}-${project.nextTaskNumber}`],
               ["Created", project.createdAt],
             ]),
@@ -563,6 +564,12 @@ export async function runTasksCli(
         autoStart === undefined ? undefined
         : autoStart === "off" ? null
         : resolvePreset(domain.listPresets().presets, autoStart).id;
+      const autoCreateSessions = getFlag(parsed, "auto-create-sessions");
+      if (autoCreateSessions !== undefined && autoCreateSessions !== "on" && autoCreateSessions !== "off") {
+        throw new TasksCliError("--auto-create-sessions expects on or off", {
+          code: "invalid_flag",
+        });
+      }
       if (
         renamePrefix &&
         store.projectPrefixExists(renamePrefix.trim().toUpperCase(), project.id)
@@ -592,6 +599,9 @@ export async function runTasksCli(
                 ),
           stages: stages === undefined ? undefined : stages.split(","),
           autoStartPresetId,
+          autoCreateSessions: autoCreateSessions === undefined
+            ? undefined
+            : autoCreateSessions === "on",
         }),
       );
       return {
