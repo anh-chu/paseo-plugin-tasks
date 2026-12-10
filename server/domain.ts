@@ -955,6 +955,7 @@ export function createDomainHandlers(
       folderId?: string | null;
       linkedBbProjectId?: string | null;
       stages?: string[];
+      autoStartPresetId?: string | null;
       autoCreateSessions?: boolean;
     }) {
       const { projectId, ...changes } = input;
@@ -2674,49 +2675,58 @@ export async function autoCreateSessionTask(
   const projects = store.tasks.listProjects();
   // Cheap local gate first: no project wants cards, no daemon round trip.
   if (!projects.some((p) => p.autoCreateSessions)) return;
-  const refreshed = await paseo.agents.ref(agent.id).refresh().catch((error: unknown) => {
-    console.error("Tasks: session refresh for auto-create failed:", error);
-    return null;
-  });
-  if (!refreshed?.agent) return;
-  const snapshot = refreshed.agent;
-  const labels = snapshot.labels;
-  if (labels?.taskId || labels?.taskKey) return;
-  const projectKey = refreshed.project?.projectKey;
-  if (!projectKey) return;
-  const project = projects.find(
-    (p) => p.linkedBbProjectId === projectKey && p.autoCreateSessions,
-  );
-  if (!project) return;
+  // Lifecycle events for this session that land while the daemon refresh is
+  // pending hit no task-thread row; the store buffers the waiting ones so
+  // the card they belong to still enters Needs you. The window closes on
+  // every exit, keeping manual adoption outside it untouched.
+  store.tasks.beginAutoCreateThread(agent.id);
+  try {
+    const refreshed = await paseo.agents.ref(agent.id).refresh().catch((error: unknown) => {
+      console.error("Tasks: session refresh for auto-create failed:", error);
+      return null;
+    });
+    if (!refreshed?.agent) return;
+    const snapshot = refreshed.agent;
+    const labels = snapshot.labels;
+    if (labels?.taskId || labels?.taskKey) return;
+    const projectKey = refreshed.project?.projectKey;
+    if (!projectKey) return;
+    const project = projects.find(
+      (p) => p.linkedBbProjectId === projectKey && p.autoCreateSessions,
+    );
+    if (!project) return;
 
-  const title = snapshot.title?.trim() || `Agent ${agent.id.slice(0, 8)}`;
-  const liveStatus = mapAgentStatusToLiveStatus(
-    snapshot.status,
-    snapshot.archivedAt,
-  );
-  store.transaction(() => {
-    // Re-checked inside the transaction: repeated lifecycle events, or a
-    // dispatch landing while the session refreshed, must not duplicate.
-    if (store.tasks.listTaskThreadsByThreadId(agent.id).length > 0) return;
-    const created = store.tasks.createTask({
-      projectId: project.id,
-      title,
+    const title = snapshot.title?.trim() || `Agent ${agent.id.slice(0, 8)}`;
+    const liveStatus = mapAgentStatusToLiveStatus(
+      snapshot.status,
+      snapshot.archivedAt,
+    );
+    store.transaction(() => {
+      // Re-checked inside the transaction: repeated lifecycle events, or a
+      // dispatch landing while the session refreshed, must not duplicate.
+      if (store.tasks.listTaskThreadsByThreadId(agent.id).length > 0) return;
+      const created = store.tasks.createTask({
+        projectId: project.id,
+        title,
+      });
+      store.tasks.upsertTaskThread({
+        taskId: created.id,
+        threadId: agent.id,
+        workspaceId: snapshot.workspaceId ?? null,
+        presetName: MANUAL_PRESET_NAME,
+        title,
+        liveStatus,
+      });
+      store.tasks.createComment({
+        taskId: created.id,
+        kind: "system",
+        authorName: SYSTEM_AUTHOR_NAME,
+        body: "Created automatically for a new session in this project and attached to it.",
+      });
     });
-    store.tasks.upsertTaskThread({
-      taskId: created.id,
-      threadId: agent.id,
-      workspaceId: snapshot.workspaceId ?? null,
-      presetName: MANUAL_PRESET_NAME,
-      title,
-      liveStatus,
-    });
-    store.tasks.createComment({
-      taskId: created.id,
-      kind: "system",
-      authorName: SYSTEM_AUTHOR_NAME,
-      body: "Created automatically for a new session in this project and attached to it.",
-    });
-  });
+  } finally {
+    store.tasks.endAutoCreateThread(agent.id);
+  }
 }
 
 export function registerLifecycleHooks(

@@ -50,6 +50,8 @@ Dispatching builds a seed prompt containing the task, its description, sub-tasks
 
 A project can start work on its own: under **Manage → Projects**, **Start tasks moved to Todo with** picks a preset. Moving a task into Todo, or accepting an idea into Todo, then delegates it with that preset, unless an agent already works on it. From the CLI: `paseo-tasks project update ABC --auto-start "<preset>"` (`off` turns it off).
 
+The reverse also works: under **Manage → Projects**, **Automatically create tasks for new sessions** gives every new top-level Paseo session in the linked project its own task — titled after the session, with the session attached. Off by default; subagents and already-adopted sessions are skipped. From the CLI: `paseo-tasks project update ABC --auto-create-sessions on` (`off` turns it off).
+
 Three presets ship with the plugin on first use: Codex with high thinking in a new worktree, Claude Sonnet in the default environment, and OpenCode with Gemini at high thinking. Edit them under **Agent Presets**.
 
 ## Worker report-back

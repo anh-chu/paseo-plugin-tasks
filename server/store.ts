@@ -1876,10 +1876,22 @@ export function createTasksStore(db: PluginDatabase) {
 
   // A session can request a permission while its task-thread row does not
   // exist yet (auto-create inserts that row only after a daemon refresh),
-  // and the waiting UPDATE below matches nothing then. Remember the request
-  // so the row starts waiting when it is inserted; a resolution clears the
-  // memory, so a resolved request is never restored.
+  // and the waiting UPDATE below matches nothing then. While a session is
+  // mid-auto-create, remember the request so the row starts waiting when it
+  // is inserted; a resolution clears the memory, so a resolved request is
+  // never restored. Sessions outside that window keep the old behavior:
+  // their requests are lost, and manual adoption stays untouched.
   const pendingWaitingByThread = new Map<string, string>();
+  const autoCreateThreads = new Set<string>();
+
+  function beginAutoCreateThread(threadId: string): void {
+    autoCreateThreads.add(threadId);
+  }
+
+  function endAutoCreateThread(threadId: string): void {
+    autoCreateThreads.delete(threadId);
+    pendingWaitingByThread.delete(threadId);
+  }
 
   function upsertTaskThread(input: UpsertTaskThreadInput): TaskThread {
     requireTask(input.taskId);
@@ -2033,7 +2045,7 @@ export function createTasksStore(db: PluginDatabase) {
     const updated = db.prepare<[string | null, string]>(
       "UPDATE task_threads SET waiting_since = ? WHERE thread_id = ?",
     ).run(waiting ? timestamp : null, threadId);
-    if (waiting && updated.changes === 0) {
+    if (waiting && updated.changes === 0 && autoCreateThreads.has(threadId)) {
       pendingWaitingByThread.set(threadId, timestamp);
     } else {
       pendingWaitingByThread.delete(threadId);
@@ -2319,6 +2331,8 @@ export function createTasksStore(db: PluginDatabase) {
     updateTaskThreadStatus,
     listUnfinishedTaskThreads,
     setTaskThreadTurnStartedAt,
+    beginAutoCreateThread,
+    endAutoCreateThread,
     setTaskThreadsWaiting,
     recordAgentParent,
     listChildAgentIds,

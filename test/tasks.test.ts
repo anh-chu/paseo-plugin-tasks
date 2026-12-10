@@ -1419,6 +1419,37 @@ describe("paseo-plugin-tasks", () => {
       expect(store.tasks.getTask(task!.id)?.attention).toBeNull();
     });
 
+    it("leaves manual adoption untouched when the project never opted in", async () => {
+      const project = domain.createProject({ name: "Manual", prefix: "MAN", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
+      const created = domain.createTask({ projectId: project.id, title: "Taken", status: "todo" });
+      if (!created.ok) throw new Error("task creation failed");
+
+      // A permission request for a session with no task-thread row is lost,
+      // exactly as before the feature: with auto-create off nothing buffers
+      // it, so a later manual adoption must not surface waiting.
+      fire("agent.permission_requested", { agent: agentRef("sess-manual"), request: {} });
+      await domain.taskThreadsAttach({ taskId: created.task.id, threadId: "sess-manual" }, mockPaseo as never);
+      expect(store.tasks.getTask(created.task.id)?.attention).toBeNull();
+      fire("agent.permission_resolved", { agent: agentRef("sess-manual"), requestId: "r1" });
+      expect(store.tasks.getTask(created.task.id)?.attention).toBeNull();
+    });
+
+    it("retains nothing when auto-create ends without a card", async () => {
+      const enabled = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
+      domain.updateProject({ projectId: enabled.id, autoCreateSessions: true });
+      refreshWith({ agent: sessionSnapshot().agent, project: { projectKey: "prj_other" } });
+      fire("agent.created", { agent: agentRef("sess-lost") });
+      await vi.waitFor(() => expect(refreshCalls).toBe(1));
+      // The flow exited without a card (session is in another Paseo project).
+
+      const manual = domain.createProject({ name: "Manual", prefix: "MAN", color: "blue" }).project;
+      const created = domain.createTask({ projectId: manual.id, title: "Taken", status: "todo" });
+      if (!created.ok) throw new Error("task creation failed");
+      fire("agent.permission_requested", { agent: agentRef("sess-lost"), request: {} });
+      await domain.taskThreadsAttach({ taskId: created.task.id, threadId: "sess-lost" }, mockPaseo as never);
+      expect(store.tasks.getTask(created.task.id)?.attention).toBeNull();
+    });
+
     it("sets and shows auto-create sessions through the CLI", async () => {
       const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
       const on = await runTasksCli(["project", "update", "AUTO", "--auto-create-sessions", "on"], store, domain);
