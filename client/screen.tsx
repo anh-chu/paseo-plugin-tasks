@@ -131,6 +131,11 @@ function TasksBoardAndListShell({
   const [newTaskDefaultStatus, setNewTaskDefaultStatus] =
     useState<TaskStatus>("todo");
   const [manageOpen, setManageOpen] = useState(false);
+  const [manageFocusProjectId, setManageFocusProjectId] = useState<string | null>(null);
+  const closeManage = (open: boolean) => {
+    setManageOpen(open);
+    if (!open) setManageFocusProjectId(null);
+  };
   const [manageTab, setManageTab] = useState<"projects" | "presets">(
     "projects",
   );
@@ -719,8 +724,9 @@ function TasksBoardAndListShell({
         />
         <ManageModal
           open={manageOpen}
-          onOpenChange={setManageOpen}
+          onOpenChange={closeManage}
           initialTab={manageTab}
+          focusProjectId={manageFocusProjectId}
           theme={theme}
         />
       </View>
@@ -1677,6 +1683,11 @@ function TasksBoardAndListShell({
                       tasks={tasks}
                       onChanged={invalidateAll}
                       openAgent={openAgent}
+                      onOpenManage={() => {
+                        setManageTab("projects");
+                        setManageFocusProjectId(currentProject.id);
+                        setManageOpen(true);
+                      }}
                     />
                   ) : null}
                   {boardColumns.map((column) => {
@@ -2292,8 +2303,9 @@ function TasksBoardAndListShell({
 
       <ManageModal
         open={manageOpen}
-        onOpenChange={setManageOpen}
+        onOpenChange={closeManage}
         initialTab={manageTab}
+        focusProjectId={manageFocusProjectId}
         theme={theme}
       />
       {drag ? (

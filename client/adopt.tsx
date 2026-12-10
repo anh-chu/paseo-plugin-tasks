@@ -404,6 +404,7 @@ export function SessionInbox({
   tasks,
   onChanged,
   openAgent,
+  onOpenManage,
 }: {
   theme: PluginTheme;
   compact: boolean;
@@ -411,6 +412,7 @@ export function SessionInbox({
   tasks: Task[];
   onChanged: () => void;
   openAgent?: (input: { readonly agentId: string }) => void;
+  onOpenManage?: () => void;
 }) {
   const toast = useToast();
   const query = useQuery({
@@ -527,6 +529,26 @@ export function SessionInbox({
           {threads.length}
         </Text>
       </Pressable>
+      {onOpenManage ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Manage auto-creation for ${project.prefix}`}
+          onPress={onOpenManage}
+          style={({ pressed }) => ({
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 5,
+            paddingHorizontal: 4,
+            paddingVertical: 2,
+            opacity: pressed ? 0.6 : 1,
+          })}
+        >
+          <Icon name="Settings" size={11} color={theme.colors.foregroundMuted} />
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
+            Manage auto-creation
+          </Text>
+        </Pressable>
+      ) : null}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 8 }}>
         {threads.map((t) => (
           <View

@@ -1271,7 +1271,7 @@ describe("paseo-plugin-tasks", () => {
     });
 
     it.each([false, true])(
-      "creates one attached card for a new top-level session when the setting is %s",
+      "creates a card for a new top-level session only when the setting is %s",
       async (enabled) => {
         const project = domain.createProject({
           name: "Auto",

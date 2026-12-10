@@ -440,11 +440,15 @@ export function ManageModal({
   open,
   onOpenChange,
   initialTab = "projects",
+  focusProjectId,
   theme,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initialTab?: "projects" | "presets";
+  // Shows this project's card first and highlighted, for entry points that
+  // target one project; the standard entry keeps the ordinary order.
+  focusProjectId?: string | null;
   theme: PluginTheme;
 }) {
   const queryClient = useQueryClient();
@@ -748,7 +752,13 @@ export function ManageModal({
                 >
                   TRACKER PROJECTS ({projects.length})
                 </Text>
-                {projects.map((p) => (
+                {(focusProjectId
+                  ? [
+                      ...projects.filter((p) => p.id === focusProjectId),
+                      ...projects.filter((p) => p.id !== focusProjectId),
+                    ]
+                  : projects
+                ).map((p) => (
                   <View
                     key={p.id}
                     style={{
@@ -756,6 +766,8 @@ export function ManageModal({
                       borderRadius: 8,
                       backgroundColor: theme.colors.surface2,
                       gap: 8,
+                      borderWidth: focusProjectId === p.id ? 1 : 0,
+                      borderColor: theme.colors.accent,
                     }}
                   >
                     <View
@@ -997,6 +1009,17 @@ export function ManageModal({
                             );
                           })}
                         </View>
+                        <Text
+                          style={{
+                            color: theme.colors.foregroundMuted,
+                            fontSize: 11,
+                          }}
+                        >
+                          Creates one Backlog task per new main session in the
+                          linked Paseo project and attaches it. Existing
+                          sessions and subagents are skipped; no extra agent
+                          is started.
+                        </Text>
                       </View>
                     ) : null}
                   </View>

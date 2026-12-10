@@ -1882,14 +1882,22 @@ export function createTasksStore(db: PluginDatabase) {
   // never restored. Sessions outside that window keep the old behavior:
   // their requests are lost, and manual adoption stays untouched.
   const pendingWaitingByThread = new Map<string, string>();
-  const autoCreateThreads = new Set<string>();
+  // Counted, not a Set: repeated agent.created events can run two
+  // auto-create passes for one session; the window closes only when the
+  // last pass exits.
+  const autoCreateThreadDepth = new Map<string, number>();
 
   function beginAutoCreateThread(threadId: string): void {
-    autoCreateThreads.add(threadId);
+    autoCreateThreadDepth.set(threadId, (autoCreateThreadDepth.get(threadId) ?? 0) + 1);
   }
 
   function endAutoCreateThread(threadId: string): void {
-    autoCreateThreads.delete(threadId);
+    const depth = (autoCreateThreadDepth.get(threadId) ?? 0) - 1;
+    if (depth > 0) {
+      autoCreateThreadDepth.set(threadId, depth);
+      return;
+    }
+    autoCreateThreadDepth.delete(threadId);
     pendingWaitingByThread.delete(threadId);
   }
 
@@ -2045,7 +2053,7 @@ export function createTasksStore(db: PluginDatabase) {
     const updated = db.prepare<[string | null, string]>(
       "UPDATE task_threads SET waiting_since = ? WHERE thread_id = ?",
     ).run(waiting ? timestamp : null, threadId);
-    if (waiting && updated.changes === 0 && autoCreateThreads.has(threadId)) {
+    if (waiting && updated.changes === 0 && autoCreateThreadDepth.has(threadId)) {
       pendingWaitingByThread.set(threadId, timestamp);
     } else {
       pendingWaitingByThread.delete(threadId);
