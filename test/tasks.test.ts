@@ -1511,6 +1511,93 @@ describe("paseo-plugin-tasks", () => {
       expect(store.tasks.getTask(tasks[0]!.id)?.attention).toBe("waiting");
     });
 
+    it.each(["agent.closed", "agent.archived"])(
+      "gives no card when %s lands during the refresh",
+      async (event) => {
+        const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
+        domain.updateProject({ projectId: project.id, autoCreateSessions: true });
+        let release: (snapshot: unknown) => void = () => {};
+        const deferred = new Promise((resolve) => { release = resolve; });
+        mockPaseo.agents.ref = vi.fn(() => ({
+          refresh: vi.fn(() => deferred),
+        })) as never;
+
+        fire("agent.created", { agent: agentRef("sess-term") });
+        await Promise.resolve();
+        fire(event, { agent: agentRef("sess-term") });
+        // The refresh resolves with the earlier, still-running snapshot.
+        release(sessionSnapshot({ id: "sess-term" }));
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(store.tasks.listTasks({ projectId: project.id })).toHaveLength(0);
+      },
+    );
+
+    it("inserts a failed card when the turn fails during the refresh", async () => {
+      const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
+      domain.updateProject({ projectId: project.id, autoCreateSessions: true });
+      let release: (snapshot: unknown) => void = () => {};
+      const deferred = new Promise((resolve) => { release = resolve; });
+      mockPaseo.agents.ref = vi.fn(() => ({
+        refresh: vi.fn(() => deferred),
+      })) as never;
+
+      fire("agent.created", { agent: agentRef("sess-fail") });
+      await Promise.resolve();
+      await fire("agent.turn_ended", { agent: agentRef("sess-fail"), turnId: "t", outcome: { kind: "failed" }, timeline: [] });
+      release(sessionSnapshot({ id: "sess-fail" }));
+      await new Promise((resolve) => setImmediate(resolve));
+
+      const tasks = store.tasks.listTasks({ projectId: project.id });
+      expect(tasks).toHaveLength(1);
+      expect(store.tasks.listTaskThreads(tasks[0]!.id)[0]).toMatchObject({ liveStatus: "failed" });
+      expect(store.tasks.getTask(tasks[0]!.id)?.attention).toBe("failed");
+    });
+
+    it("inserts the newer working status when a turn starts during turn_ended", async () => {
+      const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
+      domain.updateProject({ projectId: project.id, autoCreateSessions: true });
+      let release: (snapshot: unknown) => void = () => {};
+      const deferred = new Promise((resolve) => { release = resolve; });
+      mockPaseo.agents.ref = vi.fn(() => ({
+        refresh: vi.fn(() => deferred),
+      })) as never;
+
+      fire("agent.created", { agent: agentRef("sess-race") });
+      await Promise.resolve();
+      // turn_ended pauses awaiting the reporting check; a newer turn starts.
+      const ended = fire("agent.turn_ended", { agent: agentRef("sess-race"), turnId: "t1", outcome: { kind: "completed" }, timeline: [] });
+      fire("agent.turn_started", { agent: agentRef("sess-race"), turnId: "t2" });
+      await ended;
+      // The snapshot is the older idle state; the newer turn must win.
+      release(sessionSnapshot({ id: "sess-race", status: "idle" }));
+      await new Promise((resolve) => setImmediate(resolve));
+
+      const tasks = store.tasks.listTasks({ projectId: project.id });
+      expect(tasks).toHaveLength(1);
+      expect(store.tasks.listTaskThreads(tasks[0]!.id)[0]).toMatchObject({ liveStatus: "working" });
+    });
+
+    it("keeps a close that lands while turn_ended awaits", async () => {
+      const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
+      domain.updateProject({ projectId: project.id, autoCreateSessions: true });
+      let release: (snapshot: unknown) => void = () => {};
+      const deferred = new Promise((resolve) => { release = resolve; });
+      mockPaseo.agents.ref = vi.fn(() => ({
+        refresh: vi.fn(() => deferred),
+      })) as never;
+
+      fire("agent.created", { agent: agentRef("sess-close") });
+      await Promise.resolve();
+      const ended = fire("agent.turn_ended", { agent: agentRef("sess-close"), turnId: "t1", outcome: { kind: "completed" }, timeline: [] });
+      fire("agent.closed", { agent: agentRef("sess-close") });
+      await ended;
+      release(sessionSnapshot({ id: "sess-close" }));
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(store.tasks.listTasks({ projectId: project.id })).toHaveLength(0);
+    });
+
     it("sets and shows auto-create sessions through the CLI", async () => {
       const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
       const on = await runTasksCli(["project", "update", "AUTO", "--auto-create-sessions", "on"], store, domain);

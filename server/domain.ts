@@ -2375,7 +2375,14 @@ export function transitionTrackedThread(
   liveStatus: TaskThreadLiveStatus,
   runCli: PaseoCliRunner = runPaseoCli,
 ): void {
-  for (const thread of store.tasks.listTaskThreadsByThreadId(threadId)) {
+  const threads = store.tasks.listTaskThreadsByThreadId(threadId);
+  if (threads.length === 0) {
+    // Mid-auto-create there is no row yet; the store keeps the latest
+    // status so the card is inserted in it rather than the snapshot's.
+    store.tasks.bufferTaskThreadStatus(threadId, liveStatus);
+    return;
+  }
+  for (const thread of threads) {
     if (
       thread.liveStatus === liveStatus ||
       TERMINAL_LIVE_STATUSES.has(thread.liveStatus)
@@ -2697,14 +2704,17 @@ export async function autoCreateTaskForSession(
       .find((p) => p.linkedBbProjectId === projectKey && p.autoCreateSessions);
     if (!project) return;
 
-    const title = snapshot.title?.trim() || `Agent ${agent.id.slice(0, 8)}`;
-    const liveStatus = mapAgentStatusToLiveStatus(
+    const snapshotStatus = mapAgentStatusToLiveStatus(
       snapshot.status,
       snapshot.archivedAt,
     );
+    // Events buffered during the refresh are newer than the snapshot.
+    const bufferedStatus = store.tasks.takeTaskThreadStatusBuffered(agent.id);
     // A session that already closed has nothing to track; its card would be
     // dead clutter whose terminal thread could still trigger auto-start.
-    if (liveStatus === "completed") return;
+    if (snapshotStatus === "completed" || bufferedStatus === "completed") return;
+
+    const title = snapshot.title?.trim() || `Agent ${agent.id.slice(0, 8)}`;
     store.transaction(() => {
       // Re-checked inside the transaction: repeated lifecycle events, or a
       // dispatch landing while the session refreshed, must not duplicate.
@@ -2719,7 +2729,7 @@ export async function autoCreateTaskForSession(
         workspaceId: snapshot.workspaceId ?? null,
         presetName: MANUAL_PRESET_NAME,
         title,
-        liveStatus,
+        liveStatus: snapshotStatus,
       });
       store.tasks.createComment({
         taskId: created.id,
@@ -2728,6 +2738,11 @@ export async function autoCreateTaskForSession(
         body: "Created automatically for a new session in this project and attached to it.",
       });
     });
+    // Replay the newer status through the normal path, so a failed turn
+    // gets its comment like any other failed worker.
+    if (bufferedStatus) {
+      transitionTrackedThread(store, agent.id, bufferedStatus);
+    }
   } finally {
     store.tasks.endAutoCreateWindow(agent.id);
   }
@@ -2760,14 +2775,17 @@ export function registerLifecycleHooks(
   server.on("agent.turn_ended", async ({ agent, outcome, timeline }, { paseo }) => {
     onPaseoCaptured(paseo);
     store.tasks.setTaskThreadsWaiting(agent.id, false);
-    const silent = (await reportSilentStops())
-      ? silentWorkerThreads(store, agent.id)
-      : [];
+    // Transitioned before the await below: a newer turn or close arriving
+    // while the reporting check resolves must not be overwritten by this
+    // older event.
     if (outcome.kind === "failed") {
       transitionTrackedThread(store, agent.id, "failed");
     } else {
       transitionTrackedThread(store, agent.id, "idle");
     }
+    const silent = (await reportSilentStops())
+      ? silentWorkerThreads(store, agent.id)
+      : [];
     const excerpt = lastAssistantExcerpt(timeline);
     if (excerpt) store.tasks.setTaskThreadsLastMessage(agent.id, excerpt);
     for (const stop of silent) {

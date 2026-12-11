@@ -1882,6 +1882,11 @@ export function createTasksStore(db: PluginDatabase) {
   // never restored. Sessions outside that window keep the old behavior:
   // their requests are lost, and manual adoption stays untouched.
   const pendingWaitingByThread = new Map<string, string>();
+  // Lifecycle statuses for a session mid-auto-create arrive with no
+  // task-thread row to update; the latest one is kept so the card is
+  // inserted in it instead of the refresh's stale snapshot. Completion
+  // wins, as it does on rows.
+  const pendingStatusByThread = new Map<string, TaskThreadLiveStatus>();
   // Counted, not a Set: repeated agent.created events can run two
   // auto-create passes for one session; the window closes only when the
   // last pass exits.
@@ -1899,6 +1904,7 @@ export function createTasksStore(db: PluginDatabase) {
     }
     autoCreateWindowDepth.delete(threadId);
     pendingWaitingByThread.delete(threadId);
+    pendingStatusByThread.delete(threadId);
   }
 
   function upsertTaskThread(input: UpsertTaskThreadInput): TaskThread {
@@ -2058,6 +2064,25 @@ export function createTasksStore(db: PluginDatabase) {
     } else {
       pendingWaitingByThread.delete(threadId);
     }
+  }
+
+  // Keeps the latest status from the auto-create window, completion being
+  // final as it is on rows; outside the window nothing is kept.
+  function bufferTaskThreadStatus(
+    threadId: string,
+    status: TaskThreadLiveStatus,
+  ): void {
+    if ((autoCreateWindowDepth.get(threadId) ?? 0) === 0) return;
+    if (pendingStatusByThread.get(threadId) === "completed") return;
+    pendingStatusByThread.set(threadId, status);
+  }
+
+  function takeTaskThreadStatusBuffered(
+    threadId: string,
+  ): TaskThreadLiveStatus | undefined {
+    const status = pendingStatusByThread.get(threadId);
+    pendingStatusByThread.delete(threadId);
+    return status;
   }
 
   function listUnfinishedTaskThreads(): TaskThread[] {
@@ -2341,6 +2366,8 @@ export function createTasksStore(db: PluginDatabase) {
     setTaskThreadTurnStartedAt,
     beginAutoCreateWindow,
     endAutoCreateWindow,
+    bufferTaskThreadStatus,
+    takeTaskThreadStatusBuffered,
     setTaskThreadsWaiting,
     recordAgentParent,
     listChildAgentIds,
