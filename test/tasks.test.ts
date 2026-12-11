@@ -7,7 +7,7 @@ import { buildTasksInstructions } from "../shared/constants";
 import { startTasksBridge } from "../server/bridge";
 import { runTasksCli } from "../server/cli-runner";
 import {
-  autoCreateSessionTask,
+  autoCreateTaskForSession,
   createApiStore,
   createDomainHandlers,
   reconcileOnFirstCapture,
@@ -1283,7 +1283,7 @@ describe("paseo-plugin-tasks", () => {
           domain.updateProject({ projectId: project.id, autoCreateSessions: true });
         }
         refreshWith(sessionSnapshot({ id: `sess-${enabled}` }));
-        await autoCreateSessionTask(store, agentRef(`sess-${enabled}`), mockPaseo as never);
+        await autoCreateTaskForSession(store, agentRef(`sess-${enabled}`), mockPaseo as never);
         // With the setting off everywhere, no daemon round trip is spent.
         expect(refreshCalls).toBe(enabled ? 1 : 0);
 
@@ -1306,8 +1306,8 @@ describe("paseo-plugin-tasks", () => {
       const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
       domain.updateProject({ projectId: project.id, autoCreateSessions: true });
       refreshWith(sessionSnapshot());
-      await autoCreateSessionTask(store, agentRef("sess-1"), mockPaseo as never);
-      await autoCreateSessionTask(store, agentRef("sess-1"), mockPaseo as never);
+      await autoCreateTaskForSession(store, agentRef("sess-1"), mockPaseo as never);
+      await autoCreateTaskForSession(store, agentRef("sess-1"), mockPaseo as never);
       fire("agent.created", { agent: agentRef("sess-1") });
       await vi.waitFor(() => {
         expect(store.tasks.listTasks({ projectId: project.id })).toHaveLength(1);
@@ -1331,22 +1331,22 @@ describe("paseo-plugin-tasks", () => {
       });
 
       // Subagents never get cards.
-      await autoCreateSessionTask(store, agentRef("sess-sub", { parentAgentId: "agent-lead" }), mockPaseo as never);
+      await autoCreateTaskForSession(store, agentRef("sess-sub", { parentAgentId: "agent-lead" }), mockPaseo as never);
       // Sessions Tasks itself dispatched carry task labels even before their
       // thread record is written.
       refreshWith(sessionSnapshot({ labels: { taskId: "t1", taskKey: "PROD-1" } }));
-      await autoCreateSessionTask(store, agentRef("sess-task"), mockPaseo as never);
+      await autoCreateTaskForSession(store, agentRef("sess-task"), mockPaseo as never);
       // Sessions in another Paseo project get no card here.
       refreshWith({ agent: sessionSnapshot().agent, project: { projectKey: "prj_other" } });
-      await autoCreateSessionTask(store, agentRef("sess-elsewhere"), mockPaseo as never);
+      await autoCreateTaskForSession(store, agentRef("sess-elsewhere"), mockPaseo as never);
       // Already-tracked sessions stay on their existing task.
       refreshWith(sessionSnapshot({ id: "sess-attached" }));
-      await autoCreateSessionTask(store, agentRef("sess-attached"), mockPaseo as never);
+      await autoCreateTaskForSession(store, agentRef("sess-attached"), mockPaseo as never);
       expect(store.tasks.listTasks({ projectId: project.id }).map((t) => t.title)).toEqual(["Taken"]);
       expect(store.tasks.listTaskThreads(existing.task.id).map((t) => t.threadId)).toEqual(["sess-attached"]);
 
       refreshWith(sessionSnapshot());
-      await autoCreateSessionTask(store, agentRef("sess-fresh"), mockPaseo as never);
+      await autoCreateTaskForSession(store, agentRef("sess-fresh"), mockPaseo as never);
       expect(store.tasks.listTasks({ projectId: project.id }).map((t) => t.title).sort()).toEqual(["Fix login flow", "Taken"]);
     });
 
@@ -1364,7 +1364,7 @@ describe("paseo-plugin-tasks", () => {
       const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
       domain.updateProject({ projectId: project.id, autoCreateSessions: true, autoStartPresetId: domain.listPresets().presets[0]!.id });
       refreshWith(sessionSnapshot());
-      await autoCreateSessionTask(store, agentRef("sess-1"), mockPaseo as never);
+      await autoCreateTaskForSession(store, agentRef("sess-1"), mockPaseo as never);
       const [task] = store.tasks.listTasks({ projectId: project.id });
       domain.boardMove({ taskId: task!.id, status: "todo" });
       expect(createdWorkspaces).toEqual([]);
@@ -1410,7 +1410,7 @@ describe("paseo-plugin-tasks", () => {
       const project = domain.createProject({ name: "Auto", prefix: "AUTO", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
       domain.updateProject({ projectId: project.id, autoCreateSessions: true });
       refreshWith(sessionSnapshot({ id: "sess-wait" }));
-      await autoCreateSessionTask(store, agentRef("sess-wait"), mockPaseo as never);
+      await autoCreateTaskForSession(store, agentRef("sess-wait"), mockPaseo as never);
       const [task] = store.tasks.listTasks({ projectId: project.id });
 
       fire("agent.permission_requested", { agent: agentRef("sess-wait"), request: {} });
@@ -1478,7 +1478,7 @@ describe("paseo-plugin-tasks", () => {
         { archivedAt: null, status: "closed" },
       ]) {
         refreshWith(sessionSnapshot({ id: "sess-dead", ...closed }));
-        await autoCreateSessionTask(store, agentRef("sess-dead"), mockPaseo as never);
+        await autoCreateTaskForSession(store, agentRef("sess-dead"), mockPaseo as never);
       }
       expect(store.tasks.listTasks({ projectId: project.id })).toHaveLength(0);
     });
@@ -1494,8 +1494,8 @@ describe("paseo-plugin-tasks", () => {
         refresh: vi.fn(() => new Promise((resolve) => { releases.push(resolve); })),
       })) as never;
 
-      const pass1 = autoCreateSessionTask(store, agentRef("sess-overlap"), mockPaseo as never);
-      const pass2 = autoCreateSessionTask(store, agentRef("sess-overlap"), mockPaseo as never);
+      const pass1 = autoCreateTaskForSession(store, agentRef("sess-overlap"), mockPaseo as never);
+      const pass2 = autoCreateTaskForSession(store, agentRef("sess-overlap"), mockPaseo as never);
       expect(releases).toHaveLength(2);
 
       // The first pass learns nothing from its refresh and exits early; the

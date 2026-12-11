@@ -502,6 +502,13 @@ export function ManageModal({
   });
 
   const projects = projectsQuery.data?.projects ?? [];
+  // Reached via a shortcut targeting one project: show it first.
+  const shownProjects = focusProjectId
+    ? [
+        ...projects.filter((p) => p.id === focusProjectId),
+        ...projects.filter((p) => p.id !== focusProjectId),
+      ]
+    : projects;
   const folders = foldersQuery.data?.folders ?? [];
   const paseoProjects = paseoProjectsQuery.data?.bbProjects ?? [];
   const presets = presetsQuery.data?.presets ?? [];
@@ -752,13 +759,7 @@ export function ManageModal({
                 >
                   TRACKER PROJECTS ({projects.length})
                 </Text>
-                {(focusProjectId
-                  ? [
-                      ...projects.filter((p) => p.id === focusProjectId),
-                      ...projects.filter((p) => p.id !== focusProjectId),
-                    ]
-                  : projects
-                ).map((p) => (
+                {shownProjects.map((p) => (
                   <View
                     key={p.id}
                     style={{

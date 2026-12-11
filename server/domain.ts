@@ -2665,21 +2665,20 @@ export async function sweepStoppedTasks(store: TasksApiStore, paseo: PaseoApi, n
 // labels, so refresh the session: labels are how a session Tasks itself
 // dispatched is recognized (its thread record is written only after the
 // agent exists, so it can look untracked here).
-export async function autoCreateSessionTask(
+export async function autoCreateTaskForSession(
   store: TasksApiStore,
   agent: PluginHookAgent,
   paseo: PaseoApi,
 ): Promise<void> {
   if (agent.parentAgentId) return;
   if (store.tasks.listTaskThreadsByThreadId(agent.id).length > 0) return;
-  const projects = store.tasks.listProjects();
   // Cheap local gate first: no project wants cards, no daemon round trip.
-  if (!projects.some((p) => p.autoCreateSessions)) return;
+  if (!store.tasks.listProjects().some((p) => p.autoCreateSessions)) return;
   // Lifecycle events for this session that land while the daemon refresh is
   // pending hit no task-thread row; the store buffers the waiting ones so
   // the card they belong to still enters Needs you. The window closes on
   // every exit, keeping manual adoption outside it untouched.
-  store.tasks.beginAutoCreateThread(agent.id);
+  store.tasks.beginAutoCreateWindow(agent.id);
   try {
     const refreshed = await paseo.agents.ref(agent.id).refresh().catch((error: unknown) => {
       console.error("Tasks: session refresh for auto-create failed:", error);
@@ -2730,7 +2729,7 @@ export async function autoCreateSessionTask(
       });
     });
   } finally {
-    store.tasks.endAutoCreateThread(agent.id);
+    store.tasks.endAutoCreateWindow(agent.id);
   }
 }
 
@@ -2744,7 +2743,7 @@ export function registerLifecycleHooks(
     onPaseoCaptured(paseo);
     if (agent.parentAgentId) store.tasks.recordAgentParent(agent.id, agent.parentAgentId);
     transitionTrackedThread(store, agent.id, "starting");
-    autoCreateSessionTask(store, agent, paseo).catch((error: unknown) => {
+    autoCreateTaskForSession(store, agent, paseo).catch((error: unknown) => {
       console.error("Tasks: auto-create for new session failed:", error);
     });
   });
