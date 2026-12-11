@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { transformAssistantTaskDirectives } from "../shared/directive";
 import { buildTasksInstructions } from "../shared/constants";
-import { startTasksBridge } from "../server/bridge";
+import { buildCmdShim, startTasksBridge } from "../server/bridge";
 import { runTasksCli } from "../server/cli-runner";
 import {
   createApiStore,
@@ -1212,5 +1212,27 @@ describe("paseo-plugin-tasks", () => {
         phase: "complete",
       },
     });
+  });
+  it("update --label replaces labels and --add-label/--remove-label adjust them", async () => {
+    const project = domain.createProject({ name: "Lbl", prefix: "LBL", color: "blue" }).project;
+    const created = domain.createTask({ projectId: project.id, title: "T", status: "todo", priority: "medium" });
+    if (!created.ok) throw new Error("task creation failed");
+    for (const name of ["A", "B"]) {
+      await runTasksCli(["label", "create", "--project", project.id, "--name", name], store, domain);
+    }
+    const names = async () => {
+      const shown = JSON.parse((await runTasksCli(["show", created.task.key, "--json"], store, domain)).stdout);
+      return (shown.labels ?? shown.task?.labels ?? []).map((l: { name: string }) => l.name).sort();
+    };
+    await runTasksCli(["update", created.task.key, "--label", "A"], store, domain);
+    expect(await names()).toEqual(["A"]);
+    await runTasksCli(["update", created.task.key, "--label", "B"], store, domain);
+    expect(await names()).toEqual(["B"]);
+    await runTasksCli(["update", created.task.key, "--add-label", "A"], store, domain);
+    expect(await names()).toEqual(["A", "B"]);
+  });
+
+  it("builds a Windows .cmd shim that runs the sibling node script", () => {
+    expect(buildCmdShim("paseo-tasks")).toBe('@echo off\r\nnode "%~dp0paseo-tasks" %*\r\n');
   });
 });

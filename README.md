@@ -69,7 +69,7 @@ context                               Show this folder's project, this session's
 propose [key-or-id]                   Suggest a task for the user to approve (--title, --description); with a key, a follow-up found on that task
 list                                  List and filter tasks (--project, --status, --priority, --label, --active, --needs-you, --search, --sort, --limit, --cursor)
 show <key-or-id>                      Show the task, sub-tasks, comments, attachments, and attached agents
-update <key-or-id>                    Change status, priority, title, description, due date, parent, labels, or stage (--stage <name>, none clears)
+update <key-or-id>                    Change status, priority, title, description, due date, parent, labels, or stage (--label replaces labels; --add-label/--remove-label adjust them; --stage <name>, none clears)
 move <key-or-id>                      Move a task and its sub-tasks to another project
 comment <key-or-id>                   Add a Markdown comment (--body or --body-file, optional --notify)
 attachment add|get|list|remove        Manage task and comment attachments

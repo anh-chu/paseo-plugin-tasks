@@ -147,6 +147,8 @@ export default function contribute(server: PluginServerContext) {
           command: process.execPath,
           args: [activeBridge.mcpScriptPath],
           env: {
+            // In the packaged desktop app process.execPath is Electron; this makes it run the script as node.
+            ELECTRON_RUN_AS_NODE: "1",
             PASEO_TASKS_BRIDGE_FILE: join(store.dataDir, "bridge.json"),
           },
         },

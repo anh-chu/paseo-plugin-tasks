@@ -260,7 +260,7 @@ Commands:
   propose [key-or-id]                 Suggest a task (--title, --description) for the user to approve; with a key, a follow-up found while working on that task
   list                                List and filter tasks (--project, --status, --priority, --label, --active, --needs-you, --search, --sort, --limit, --cursor)
   show <key-or-id>                    Show full task record, subtasks, comments, attachments, and attached agents
-  update <key-or-id>                  Update status, priority, title, description, due date, parent, labels, or stage (--stage <name>, none clears)
+  update <key-or-id>                  Update status, priority, title, description, due date, parent, labels, or stage (--label replaces labels; --add-label/--remove-label adjust them; --stage <name>, none clears)
   move <key-or-id>                    Move a task and its subtasks to --project
   comment <key-or-id>                 Add a Markdown comment (--body or --body-file, optional --notify)
   attachment add|get|list|remove      Manage task or comment file attachments
@@ -1142,14 +1142,20 @@ export async function runTasksCli(
       const labels = domain.listLabels({ projectId: task.projectId }).labels;
       const addLabels = getRepeatableFlag(parsed, "add-label");
       const removeLabels = getRepeatableFlag(parsed, "remove-label");
-      const nextLabels = new Set(task.labelIds);
+      const setLabels = getRepeatableFlag(parsed, "label", "labels");
+      const nextLabels = new Set(
+        setLabels.length > 0
+          ? setLabels.map((name) => resolveLabel(labels, name).id)
+          : task.labelIds,
+      );
       for (const name of addLabels) {
         nextLabels.add(resolveLabel(labels, name).id);
       }
       for (const name of removeLabels) {
         nextLabels.delete(resolveLabel(labels, name).id);
       }
-      const labelsChanged = addLabels.length > 0 || removeLabels.length > 0;
+      const labelsChanged =
+        setLabels.length > 0 || addLabels.length > 0 || removeLabels.length > 0;
       const stage = getFlag(parsed, "stage");
 
       if ((status === "in_review" || status === "done") && status !== task.status &&

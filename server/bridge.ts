@@ -561,6 +561,10 @@ rl.on("line", async (line) => {
 `;
 }
 
+export function buildCmdShim(scriptName: string): string {
+  return `@echo off\r\nnode "%~dp0${scriptName}" %*\r\n`;
+}
+
 export async function startTasksBridge(
   store: TasksApiStore,
   domain: TasksDomain,
@@ -736,6 +740,12 @@ export async function startTasksBridge(
   await chmod(bbTasksBin, 0o755);
   await writeFile(bbBin, cliScript, { mode: 0o755 });
   await chmod(bbBin, 0o755);
+  if (process.platform === "win32") {
+    // Windows ignores shebangs and extensionless files; .cmd shims make the commands resolvable via PATHEXT.
+    for (const name of ["paseo-tasks", "bb-tasks", "bb"]) {
+      await writeFile(join(binDir, `${name}.cmd`), buildCmdShim(name));
+    }
+  }
 
   const mcpScript = buildMcpStdioScript(bridgeFilePath);
   await writeFile(mcpScriptPath, mcpScript, { mode: 0o755 });
