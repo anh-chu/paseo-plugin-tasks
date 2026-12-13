@@ -53,6 +53,7 @@ import {
   StatusBadge,
   StatusIcon,
 } from "./badges";
+import { projectFilter, rememberProject, type MainScreen } from "./project-selection";
 import { SessionInbox } from "./adopt";
 import { TaskDetailView } from "./detail-view";
 import {
@@ -81,8 +82,7 @@ function TasksBoardAndListShell({
   theme,
   compact,
   initialTaskKey,
-  initialProjectId,
-  preferenceHostId,
+  main,
   linkedPaseoProjectId,
   openAgent,
   openWorkspace,
@@ -90,8 +90,7 @@ function TasksBoardAndListShell({
   theme: PluginTheme;
   compact: boolean;
   initialTaskKey?: string | null;
-  initialProjectId?: string | null;
-  preferenceHostId?: string;
+  main?: MainScreen;
   linkedPaseoProjectId?: string | null;
   openAgent?: (input: { readonly agentId: string }) => void;
   openWorkspace?: (input: { readonly workspaceId: string }) => void;
@@ -110,34 +109,10 @@ function TasksBoardAndListShell({
   const sidebarSummary = useRpc(sidebarSummaryRpc);
   const seedDemo = useRpc(seedDemoRpc);
 
-  const preferenceKey = preferenceHostId
-    ? `paseo.tasks.lastProject:${preferenceHostId}`
-    : null;
-  function readProject() {
-    if (initialProjectId !== undefined || !preferenceKey) {
-      return initialProjectId || null;
-    }
-    const cached = queryClient.getQueryData<string | null>([preferenceKey]);
-    if (cached !== undefined) return cached;
-    try {
-      return globalThis.localStorage?.getItem(preferenceKey) ?? null;
-    } catch {
-      return null;
-    }
-  }
-
-  const [projectId, setProjectId] = useState<string | null>(readProject);
+  const [projectId, setProjectId] = useState<string | null>();
   function selectProject(id: string | null) {
     setProjectId(id);
-    if (!preferenceKey) return;
-    // Keep a client-local fallback for native or restricted storage.
-    queryClient.setQueryData([preferenceKey], id);
-    try {
-      if (id) globalThis.localStorage?.setItem(preferenceKey, id);
-      else globalThis.localStorage?.removeItem(preferenceKey);
-    } catch {
-      // Storage may be blocked or full.
-    }
+    if (main) rememberProject(main.hostId, id);
   }
 
   const [selectedTaskKey, setSelectedTaskKey] = useState<string | null>(
@@ -177,10 +152,6 @@ function TasksBoardAndListShell({
     }
   }, [initialTaskKey]);
 
-  useEffect(() => {
-    if (preferenceKey) setProjectId(readProject());
-  }, [initialProjectId, preferenceKey]);
-
   const projectsQuery = useQuery({
     queryKey: ["tasks", "projects"],
     queryFn: () => listProjects({}),
@@ -198,13 +169,11 @@ function TasksBoardAndListShell({
   });
 
   const projects = projectsQuery.data?.projects ?? [];
-  // Never send an unvalidated saved filter while projects are loading or after deletion.
-  const selectedProjectId =
-    preferenceKey &&
-    initialProjectId === undefined &&
-    !projects.some((p) => p.id === projectId)
-      ? null
-      : projectId;
+  const { projectId: selectedProjectId, enabled } = projectFilter(
+    main,
+    projectId,
+    projectsQuery.data?.projects,
+  );
   const folders = foldersQuery.data?.folders ?? [];
   const summaries = summaryQuery.data?.projects ?? [];
   const summaryByProject = useMemo(
@@ -223,6 +192,7 @@ function TasksBoardAndListShell({
   }, [linkedPaseoProjectId, projects, selectedProjectId]);
 
   const tasksQuery = useQuery({
+    enabled,
     queryKey: [
       "tasks",
       "list",
@@ -732,6 +702,16 @@ function TasksBoardAndListShell({
     } finally {
       setSeeding(false);
     }
+  }
+
+  if (!enabled) {
+    return (
+      <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
+        <Text style={{ color: theme.colors.foregroundMuted }}>
+          {projectsQuery.isError ? "Could not load projects." : "Loading projects…"}
+        </Text>
+      </View>
+    );
   }
 
   // On compact layouts, when a task is open, show full-screen detail with a back bar
@@ -2502,9 +2482,8 @@ export function TasksScreen({
         theme={theme}
         compact={layout.compact}
         initialTaskKey={params.taskKey ?? null}
-        key={host.id}
-        preferenceHostId={host.id}
-        initialProjectId={params.projectId ?? (params.taskKey ? null : undefined)}
+        key={JSON.stringify([host.id, params.projectId, params.taskKey])}
+        main={{ hostId: host.id, params }}
         openAgent={navigation?.openAgent}
         openWorkspace={navigation?.openWorkspace}
       />
