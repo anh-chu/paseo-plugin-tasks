@@ -82,6 +82,7 @@ function TasksBoardAndListShell({
   compact,
   initialTaskKey,
   initialProjectId,
+  preferenceHostId,
   linkedPaseoProjectId,
   openAgent,
   openWorkspace,
@@ -90,6 +91,7 @@ function TasksBoardAndListShell({
   compact: boolean;
   initialTaskKey?: string | null;
   initialProjectId?: string | null;
+  preferenceHostId?: string;
   linkedPaseoProjectId?: string | null;
   openAgent?: (input: { readonly agentId: string }) => void;
   openWorkspace?: (input: { readonly workspaceId: string }) => void;
@@ -108,9 +110,36 @@ function TasksBoardAndListShell({
   const sidebarSummary = useRpc(sidebarSummaryRpc);
   const seedDemo = useRpc(seedDemoRpc);
 
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
-    initialProjectId ?? null,
-  );
+  const preferenceKey = preferenceHostId
+    ? `paseo.tasks.lastProject:${preferenceHostId}`
+    : null;
+  function readProject() {
+    if (initialProjectId !== undefined || !preferenceKey) {
+      return initialProjectId || null;
+    }
+    const cached = queryClient.getQueryData<string | null>([preferenceKey]);
+    if (cached !== undefined) return cached;
+    try {
+      return globalThis.localStorage?.getItem(preferenceKey) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  const [projectId, setProjectId] = useState<string | null>(readProject);
+  function selectProject(id: string | null) {
+    setProjectId(id);
+    if (!preferenceKey) return;
+    // Keep a client-local fallback for native or restricted storage.
+    queryClient.setQueryData([preferenceKey], id);
+    try {
+      if (id) globalThis.localStorage?.setItem(preferenceKey, id);
+      else globalThis.localStorage?.removeItem(preferenceKey);
+    } catch {
+      // Storage may be blocked or full.
+    }
+  }
+
   const [selectedTaskKey, setSelectedTaskKey] = useState<string | null>(
     initialTaskKey ?? null,
   );
@@ -149,10 +178,8 @@ function TasksBoardAndListShell({
   }, [initialTaskKey]);
 
   useEffect(() => {
-    if (initialProjectId !== undefined) {
-      setSelectedProjectId(initialProjectId || null);
-    }
-  }, [initialProjectId]);
+    if (preferenceKey) setProjectId(readProject());
+  }, [initialProjectId, preferenceKey]);
 
   const projectsQuery = useQuery({
     queryKey: ["tasks", "projects"],
@@ -171,6 +198,13 @@ function TasksBoardAndListShell({
   });
 
   const projects = projectsQuery.data?.projects ?? [];
+  // Never send an unvalidated saved filter while projects are loading or after deletion.
+  const selectedProjectId =
+    preferenceKey &&
+    initialProjectId === undefined &&
+    !projects.some((p) => p.id === projectId)
+      ? null
+      : projectId;
   const folders = foldersQuery.data?.folders ?? [];
   const summaries = summaryQuery.data?.projects ?? [];
   const summaryByProject = useMemo(
@@ -184,7 +218,7 @@ function TasksBoardAndListShell({
       const match = projects.find(
         (p) => p.linkedBbProjectId === linkedPaseoProjectId,
       );
-      if (match) setSelectedProjectId(match.id);
+      if (match) setProjectId(match.id);
     }
   }, [linkedPaseoProjectId, projects, selectedProjectId]);
 
@@ -774,7 +808,7 @@ function TasksBoardAndListShell({
             <Pressable
               accessibilityRole="button"
               onPress={() => {
-                setSelectedProjectId(null);
+                selectProject(null);
                 setActiveOnly(false);
                 setNeedsYou(false);
               }}
@@ -956,7 +990,7 @@ function TasksBoardAndListShell({
                         key={project.id}
                         accessibilityRole="button"
                         onPress={() => {
-                          setSelectedProjectId(project.id);
+                          selectProject(project.id);
                           setNeedsYou(false);
                         }}
                         style={{
@@ -1018,7 +1052,7 @@ function TasksBoardAndListShell({
                     key={project.id}
                     accessibilityRole="button"
                     onPress={() => {
-                      setSelectedProjectId(project.id);
+                      selectProject(project.id);
                       setNeedsYou(false);
                     }}
                     style={{
@@ -1362,7 +1396,7 @@ function TasksBoardAndListShell({
               <Pressable
                 accessibilityRole="button"
                 onPress={() => {
-                  setSelectedProjectId(null);
+                  selectProject(null);
                   setNeedsYou(false);
                 }}
                 style={{
@@ -1419,7 +1453,7 @@ function TasksBoardAndListShell({
                     key={p.id}
                     accessibilityRole="button"
                     onPress={() => {
-                      setSelectedProjectId(p.id);
+                      selectProject(p.id);
                       setNeedsYou(false);
                     }}
                     style={{
@@ -2456,6 +2490,7 @@ function DragGhost({
 }
 
 export function TasksScreen({
+  host,
   theme,
   layout,
   params,
@@ -2467,7 +2502,9 @@ export function TasksScreen({
         theme={theme}
         compact={layout.compact}
         initialTaskKey={params.taskKey ?? null}
-        initialProjectId={params.projectId ?? null}
+        key={host.id}
+        preferenceHostId={host.id}
+        initialProjectId={params.projectId ?? (params.taskKey ? null : undefined)}
         openAgent={navigation?.openAgent}
         openWorkspace={navigation?.openWorkspace}
       />
