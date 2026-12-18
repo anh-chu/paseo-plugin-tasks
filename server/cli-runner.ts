@@ -737,6 +737,18 @@ export async function runTasksCli(
       });
       if (!created.ok) throw new TasksCliError(created.error.message);
       const task = created.task;
+      // Record which chat created the task; nothing else stores it.
+      if (invokingThreadId) {
+        await domain.createComment({
+          taskId: task.id,
+          kind: "system",
+          authorName: `agent (${invokingThreadId})`,
+          presetName: null,
+          threadId: invokingThreadId,
+          body: `Created by agent ${invokingThreadId}`,
+          notify: false,
+        });
+      }
 
       const attachPaths = getRepeatableFlag(
         parsed,
