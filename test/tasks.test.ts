@@ -1189,6 +1189,19 @@ describe("paseo-plugin-tasks", () => {
       expect(local.listSessionIdeas().ideas.map((i) => [i.threadId, i.task.key])).toEqual([["s2", "PROD-2"]]);
       expect(local.getTaskByKey({ taskKey: "PROD-2" }).task?.sourceBbProjectId).toBeNull();
     });
+    it("records the creating session as a system comment on a new task", async () => {
+      const project = domain.createProject({ name: "Ops", prefix: "OPS", color: "blue" }).project;
+      const comments = async (key: string) =>
+        (await domain.listComments({ taskId: domain.getTaskByKey({ taskKey: key }).task!.id })).comments;
+
+      const created = await runTasksCli(["create", "--project", project.prefix, "--title", "Fix login"], store, domain, { threadId: "s1" });
+      expect(created).toMatchObject({ exitCode: 0, stdout: "Created OPS-1  Fix login" });
+      expect(await comments("OPS-1")).toMatchObject([{ kind: "system", threadId: "s1", body: "Created by agent s1" }]);
+      expect(sentPrompts).toHaveLength(0);
+
+      await runTasksCli(["create", "--project", project.prefix, "--title", "Add rate limit"], store, domain);
+      expect(await comments("OPS-2")).toEqual([]);
+    });
   });
 
   it("transforms ::task{key=...} directives in assistant timeline messages", () => {
