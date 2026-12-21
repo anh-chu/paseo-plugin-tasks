@@ -1180,6 +1180,12 @@ export async function runTasksCli(
       const batch = matched.slice(0, TASKS_DELETE_MAX_PER_CALL);
       const truncated = matched.length - batch.length;
       const apply = parsed.booleans.has("yes") && !parsed.booleans.has("dry-run");
+      if (apply && !(await domain.allowTaskDelete())) {
+        throw new TasksCliError(
+          "Deleting tasks is turned off. Turn on \"Let agents permanently delete tasks\" in the Tasks settings, or run without --yes for a dry run.",
+          { code: "delete_disabled" },
+        );
+      }
       const deleted: string[] = [];
       if (apply) {
         for (const t of batch) {
