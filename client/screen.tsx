@@ -710,6 +710,15 @@ function TasksBoardAndListShell({
         <Text style={{ color: theme.colors.foregroundMuted }}>
           {projectsQuery.isError ? "Could not load projects." : "Loading projects…"}
         </Text>
+        {projectsQuery.isError ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => void projectsQuery.refetch()}
+            style={{ marginTop: 12, paddingVertical: 6, paddingHorizontal: 12 }}
+          >
+            <Text style={{ color: theme.colors.foreground }}>Retry</Text>
+          </Pressable>
+        ) : null}
       </View>
     );
   }

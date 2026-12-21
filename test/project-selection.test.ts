@@ -46,3 +46,23 @@ it.each([true, false])("waits for projects before listing on reopen (exists=%s)"
   expect(list.mock.calls).toEqual([[exists ? "a" : null]]);
   unsubscribe();
 });
+
+it("unlocks the board when a failed projects request is retried", async () => {
+  const main = { hostId: "failing", params: {} };
+  rememberProject(main.hostId, "a");
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const fetchProjects = vi
+    .fn<() => Promise<typeof projects>>()
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue(projects);
+  const observer = new QueryObserver(client, { queryKey: ["projects"], queryFn: fetchProjects });
+  const unsubscribe = observer.subscribe(() => {});
+  await vi.waitFor(() => expect(observer.getCurrentResult().isError).toBe(true));
+  const failed = observer.getCurrentResult();
+  expect(projectFilter(main, undefined, failed.data).enabled).toBe(false);
+  await observer.refetch();
+  const retried = observer.getCurrentResult();
+  expect(retried.isError).toBe(false);
+  expect(projectFilter(main, undefined, retried.data)).toEqual({ projectId: "a", enabled: true });
+  unsubscribe();
+});
