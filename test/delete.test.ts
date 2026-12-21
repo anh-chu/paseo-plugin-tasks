@@ -11,11 +11,13 @@ describe("paseo-tasks delete", () => {
   let store: ReturnType<typeof createApiStore>;
   let domain: ReturnType<typeof createDomainHandlers>;
   let projectId: string;
+  let allowDelete = true;
 
   beforeEach(async () => {
     tempDir = await mkdtemp(join(tmpdir(), "paseo-tasks-delete-"));
     store = createApiStore(openTasksDatabase(join(tempDir, "tasks.db")), tempDir);
-    domain = createDomainHandlers(store, () => null);
+    allowDelete = true;
+    domain = createDomainHandlers(store, () => null, undefined, undefined, async () => allowDelete);
     projectId = domain.createProject({ name: "Del", prefix: "DEL", color: "blue" }).project.id;
   });
   afterEach(async () => {
@@ -44,6 +46,19 @@ describe("paseo-tasks delete", () => {
     const explicit = JSON.parse((await run(["delete", a.key, "--dry-run", "--yes"])).stdout);
     expect(explicit.dryRun).toBe(true);
     expect(count()).toBe(2);
+  });
+
+  it("refuses to delete unless the setting is on, and still dry-runs", async () => {
+    const a = make("done");
+    allowDelete = false;
+    const refused = await run(["delete", a.key, "--yes"]);
+    expect(refused.exitCode).not.toBe(0);
+    expect(refused.stdout + (refused.stderr ?? "")).toMatch(/turned off/);
+    expect(count()).toBe(1);
+    expect(JSON.parse((await run(["delete", a.key])).stdout).dryRun).toBe(true);
+    allowDelete = true;
+    expect(JSON.parse((await run(["delete", a.key, "--yes"])).stdout).deleted).toEqual([a.key]);
+    expect(count()).toBe(0);
   });
 
   it("deletes only the chosen status with --yes", async () => {

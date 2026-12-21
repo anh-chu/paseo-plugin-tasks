@@ -128,7 +128,7 @@ const MCP_TOOLS = [
   {
     name: "tasks_delete",
     description:
-      "Delete tasks permanently (also their attachments). Dry run by default: lists what would go. Give keys, or status (+ project, olderThanDays) for bulk. Set confirm: true to delete; max 200 a call.",
+      "Delete tasks permanently (also their attachments). Dry run by default: lists what would go. Give keys, or status (+ project, olderThanDays) for bulk. Set confirm: true to delete; this fails unless the user turned on task deletion in the Tasks settings. Max 200 a call.",
     inputSchema: {
       type: "object",
       properties: {
