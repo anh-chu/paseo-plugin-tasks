@@ -258,6 +258,10 @@ const MIGRATIONS = [
     ALTER TABLE tasks ADD COLUMN created_by_thread_id TEXT;
     CREATE INDEX idx_tasks_created_by_thread ON tasks(created_by_thread_id);
   `,
+  `
+    ALTER TABLE presets ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE CASCADE;
+    ALTER TABLE projects ADD COLUMN default_preset_id TEXT REFERENCES presets(id) ON DELETE SET NULL;
+  `,
 ] as const;
 
 export function initializeTasksSchema(db: PluginDatabase): void {

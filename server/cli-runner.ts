@@ -256,7 +256,7 @@ const HELP_TEXT = `Usage: paseo-tasks <command> [options]
 
 Commands:
   status                              Show the installed Tasks plugin name and version
-  project create|list|show|update     Manage tracker projects, prefixes, Paseo project links, stages (--stages "A,B,C", "" turns off), and auto-start (--auto-start <preset> | off)
+  project create|list|show|update     Manage tracker projects, prefixes, Paseo project links, stages (--stages "A,B,C", "" turns off), --default-preset <preset|off> and --auto-start <preset|off>
   folder create|list|update|delete    Organize tracker projects into folders
   create                              Create a task (--project, --title, --description, --priority, --due, --label, --parent, --attach)
   context                             Show this folder's project, this session's tasks, and open tasks to pick from
@@ -268,7 +268,7 @@ Commands:
   move <key-or-id>                    Move a task and its subtasks to --project
   comment <key-or-id>                 Add a Markdown comment (--body or --body-file, optional --notify)
   attachment add|get|list|remove      Manage task or comment file attachments
-  preset list|show|create|update|delete Manage reusable agent execution presets (--check-in "<cron>", off clears)
+  preset list|show|create|update|delete Manage global presets or use --project <prefix-or-id> for project presets (--check-in "<cron>", off clears)
   delegate <key>                      Start and attach a new Paseo agent using --preset (--session <id> hands it to an existing session)
   attach <key-or-id>                  Attach an agent session (--thread or $PASEO_AGENT_ID) to a task
   detach <key-or-id>                  Detach an agent session from a task
@@ -281,18 +281,18 @@ Add --json to any command for machine-readable output.`;
 function resolveProject(domain: TasksDomain, address: string): Project {
   const normalized = address.trim().toUpperCase();
   const projects = domain.listProjects().projects;
-  const project = projects.find(
-    (candidate) =>
-      candidate.id === normalized ||
-      candidate.prefix === normalized ||
-      candidate.name.toLowerCase() === address.trim().toLowerCase(),
-  );
-  if (!project) {
+  const project = projects.find((p) => p.id === normalized || p.prefix === normalized);
+  if (project) return project;
+  const byName = projects.filter((p) => p.name.toLowerCase() === address.trim().toLowerCase());
+  if (byName.length === 0) {
     throw new TasksCliError(`project not found: ${address}`, {
       code: "project_not_found",
     });
   }
-  return project;
+  if (byName.length > 1) {
+    throw new TasksCliError(`project name is ambiguous; use its prefix or ID: ${address}`);
+  }
+  return byName[0]!;
 }
 
 function selectedProject(
@@ -525,6 +525,7 @@ export async function runTasksCli(
         });
       }
       const project = resolveProject(domain, target);
+      const { presets } = domain.listPresets(project.id);
       const folder = project.folderId
         ? resolveFolder(domain, project.folderId)
         : null;
@@ -541,8 +542,11 @@ export async function runTasksCli(
               ...(project.stages.length > 0
                 ? [["Stages", project.stages.join(", ")] as const]
                 : []),
+              ...(project.defaultPresetId
+                ? [["Default preset", presets.find((p) => p.id === project.defaultPresetId)?.name ?? project.defaultPresetId] as const]
+                : []),
               ...(project.autoStartPresetId
-                ? [["Auto-start", domain.listPresets().presets.find((p) => p.id === project.autoStartPresetId)?.name ?? project.autoStartPresetId] as const]
+                ? [["Auto-start", presets.find((p) => p.id === project.autoStartPresetId)?.name ?? project.autoStartPresetId] as const]
                 : []),
               ["Next task", `${project.prefix}-${project.nextTaskNumber}`],
               ["Created", project.createdAt],
@@ -562,11 +566,15 @@ export async function runTasksCli(
       const folder = folderFlag ? resolveFolder(domain, folderFlag) : undefined;
       const renamePrefix = getFlag(parsed, "rename-prefix");
       const stages = getFlag(parsed, "stages");
-      const autoStart = getFlag(parsed, "auto-start");
-      const autoStartPresetId =
-        autoStart === undefined ? undefined
-        : autoStart === "off" ? null
-        : resolvePreset(domain.listPresets().presets, autoStart).id;
+      const presetId = (flag: string) => {
+        if (parsed.booleans.has(flag)) {
+          throw new TasksCliError(`--${flag} requires a preset name, ID, or off`);
+        }
+        const value = getFlag(parsed, flag);
+        if (value === undefined) return undefined;
+        if (value === "off") return null;
+        return resolvePreset(domain.listPresets(project.id).presets, value).id;
+      };
       if (
         renamePrefix &&
         store.projectPrefixExists(renamePrefix.trim().toUpperCase(), project.id)
@@ -595,7 +603,8 @@ export async function runTasksCli(
                   "paseo-project",
                 ),
           stages: stages === undefined ? undefined : stages.split(","),
-          autoStartPresetId,
+          defaultPresetId: presetId("default-preset"),
+          autoStartPresetId: presetId("auto-start"),
         }),
       );
       return {
@@ -1580,9 +1589,24 @@ export async function runTasksCli(
     }
 
     // Presets
+    let presetProject: Project | undefined;
+    if (cmd0 === "preset") {
+      if (parsed.booleans.has("project")) {
+        throw new TasksCliError("--project requires a project prefix or ID");
+      }
+      const scope = getFlag(parsed, "project");
+      if (scope !== undefined) presetProject = resolveProject(domain, scope);
+    }
+    // A project can use a global preset, but editing it would affect every project.
+    const ownedPreset = (target: string) => {
+      const projectId = presetProject?.id ?? null;
+      const { presets } = domain.listPresets(projectId);
+      return resolvePreset(presets.filter((p) => p.projectId === projectId), target);
+    };
+
     if (twoWord === "preset list") {
       store.ensureDefaultPresets();
-      const presets = domain.listPresets().presets;
+      const { presets } = domain.listPresets(presetProject?.id);
       return {
         exitCode: 0,
         stdout: wantJson
@@ -1590,6 +1614,7 @@ export async function runTasksCli(
           : formatTable(
               [
                 "NAME",
+                "SCOPE",
                 "PROVIDER",
                 "MODEL",
                 "REASONING",
@@ -1600,6 +1625,7 @@ export async function runTasksCli(
               ],
               presets.map((p) => [
                 p.name,
+                p.projectId ? presetProject?.prefix : "Global",
                 p.providerId,
                 p.modelId,
                 p.reasoningLevel,
@@ -1623,13 +1649,14 @@ export async function runTasksCli(
           code: "missing_required",
         });
       }
-      const preset = resolvePreset(domain.listPresets().presets, target);
+      const preset = resolvePreset(domain.listPresets(presetProject?.id).presets, target);
       return {
         exitCode: 0,
         stdout: wantJson
           ? JSON.stringify({ preset })
           : formatDetail([
               ["Name", preset.name],
+              ["Scope", preset.projectId ? presetProject?.prefix : "Global"],
               ["Provider", preset.providerId],
               ["Model", preset.modelId],
               ["Reasoning", preset.reasoningLevel],
@@ -1674,6 +1701,7 @@ export async function runTasksCli(
           ? "new-worktree"
           : "project-default";
       const result = domain.createPreset({
+        projectId: presetProject?.id,
         name,
         providerId,
         modelId,
@@ -1701,7 +1729,7 @@ export async function runTasksCli(
           code: "missing_required",
         });
       }
-      const preset = resolvePreset(domain.listPresets().presets, target);
+      const preset = ownedPreset(target);
       const permission = getFlag(parsed, "permission");
       if (permission !== undefined && !PRESET_PERMISSION_MODES.includes(permission as PresetPermissionMode)) {
         throw new TasksCliError(`invalid --permission "${permission}"; expected one of ${PRESET_PERMISSION_MODES.join(", ")}`);
@@ -1715,6 +1743,7 @@ export async function runTasksCli(
             : ("project-default" as const);
       const result = domain.updatePreset({
         presetId: preset.id,
+        projectId: presetProject?.id,
         name: getFlag(parsed, "name"),
         providerId: getFlag(parsed, "provider"),
         modelId: getFlag(parsed, "model"),
@@ -1742,8 +1771,8 @@ export async function runTasksCli(
           code: "missing_required",
         });
       }
-      const preset = resolvePreset(domain.listPresets().presets, target);
-      const result = domain.deletePreset({ presetId: preset.id });
+      const preset = ownedPreset(target);
+      const result = domain.deletePreset({ presetId: preset.id, projectId: presetProject?.id });
       return {
         exitCode: 0,
         stdout: wantJson
@@ -1768,7 +1797,7 @@ export async function runTasksCli(
         });
       }
       const task = resolveTask(domain, target);
-      const preset = resolvePreset(domain.listPresets().presets, presetFlag);
+      const preset = resolvePreset(domain.listPresets(task.projectId).presets, presetFlag);
       const result = await domain.delegate({
         taskId: task.id,
         presetId: preset.id,

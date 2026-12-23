@@ -951,6 +951,8 @@ export function createDomainHandlers(
     },
     updateProject(input: {
       projectId: string;
+      defaultPresetId?: string | null;
+      autoStartPresetId?: string | null;
       name?: string;
       color?: string;
       folderId?: string | null;
@@ -1654,8 +1656,7 @@ export function createDomainHandlers(
       if (!task) throw new Error(`Task not found: ${input.taskId}`);
       const project = store.tasks.getProject(task.projectId);
       if (!project) throw new Error(`Project not found: ${task.projectId}`);
-      const preset = store.tasks.getPreset(input.presetId);
-      if (!preset) throw new Error(`Preset not found: ${input.presetId}`);
+      const preset = store.tasks.requireProjectPreset(project.id, input.presetId);
       const modeId = mapPermissionModeToModeId(preset.providerId, preset.permissionMode);
 
       const comments = store.tasks.listComments(task.id);
@@ -1998,6 +1999,7 @@ export function createDomainHandlers(
       }
     },
     createPreset(input: {
+      projectId?: string | null;
       name: string;
       providerId: string;
       modelId: string;
@@ -2011,6 +2013,7 @@ export function createDomainHandlers(
       instructions?: string;
     }) {
       const preset = store.tasks.createPreset({
+        projectId: input.projectId,
         name: input.name,
         providerId: input.providerId,
         modelId: input.modelId,
@@ -2028,6 +2031,7 @@ export function createDomainHandlers(
     },
     updatePreset(input: {
       presetId: string;
+      projectId?: string | null;
       name?: string;
       providerId?: string;
       modelId?: string;
@@ -2049,11 +2053,11 @@ export function createDomainHandlers(
       );
       return { preset };
     },
-    deletePreset(input: { presetId: string }) {
-      return { deleted: store.tasks.deletePreset(input.presetId) };
+    deletePreset(input: { presetId: string; projectId?: string | null }) {
+      return { deleted: store.tasks.deletePreset(input.presetId, input.projectId) };
     },
-    listPresets() {
-      return { presets: store.tasks.listPresets() };
+    listPresets(projectId?: string | null) {
+      return { presets: store.tasks.listPresets(projectId) };
     },
     async listProviderCatalog(paseoOverride?: PaseoApi | null) {
       const paseo = paseoOverride ?? getPaseo();

@@ -1,8 +1,20 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { expect, it, vi } from "vitest";
-import { projectFilter, rememberProject } from "../client/project-selection";
+import { projectFilter, rememberProject, selectedPreset } from "../client/project-selection";
 
 const projects = [{ id: "a" }, { id: "b" }];
+
+it("uses the project default unless this task has a valid manual choice", () => {
+  const presets = [{ id: "first" }, { id: "other" }, { id: "editor" }];
+  const task = { id: "one", projectId: "a" };
+  const choice = { taskId: "one", projectId: "a", presetId: "other" };
+  expect(selectedPreset(presets, task, "editor", null)).toBe("editor");
+  expect(selectedPreset(presets, task, "editor", choice)).toBe("other");
+  expect(selectedPreset(presets, { ...task, id: "two" }, "editor", choice)).toBe("editor");
+  expect(selectedPreset(presets, { ...task, projectId: "b" }, null, choice)).toBe("first");
+  expect(selectedPreset(presets.slice(0, 1), task, "editor", choice)).toBe("first");
+  expect(selectedPreset([], task, "editor", choice)).toBeNull();
+});
 
 it("remembers manual choices by host, including All Tasks", () => {
   const reopen = (hostId: string) =>

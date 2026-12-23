@@ -48,9 +48,25 @@ Dispatching builds a seed prompt containing the task, its description, sub-tasks
 
 **Send to** in the dispatch box lists the live sessions already attached to the task. Pick one to give it the preset's instructions as its next message instead of starting a new agent; it keeps its own context. From the CLI: `paseo-tasks delegate ABC-12 --preset "<name>" --session <agent id>`.
 
-A project can start work on its own: under **Manage → Projects**, **Start tasks moved to Todo with** picks a preset. Moving a task into Todo, or accepting an idea into Todo, then delegates it with that preset, unless an agent already works on it. From the CLI: `paseo-tasks project update ABC --auto-start "<preset>"` (`off` turns it off).
+### Project presets
 
-Three presets ship with the plugin on first use: Codex with high thinking in a new worktree, Claude Sonnet in the default environment, and OpenCode with Gemini at high thinking. Edit them under **Agent Presets**.
+Under **Agent Presets**, choose **Global** for a shared worker or a project prefix for a specialist. Save the specialist's model and instructions once. **Delegate to Agent** shows global presets and the current task's project presets, including when you open a task from **All Tasks**. Existing presets stay global. Names must be unique across the tracker.
+
+Each project has two independent choices. Both accept global presets and that project's own presets.
+
+- **Default for manual dispatch** preselects a worker. You can change it before dispatch. **First available** restores the original behavior.
+- **Start tasks moved to Todo with** delegates automatically when a task enters Todo, including when you accept an idea, unless an agent already works on it. Leave this at **Nobody** for manual dispatch only.
+
+```sh
+paseo-tasks preset create --project DOC --name "Docs editor" --provider codex --model gpt-5.4 --instructions "Check terminology against the glossary."
+paseo-tasks preset list --project DOC
+paseo-tasks project update DOC --default-preset "Docs editor"
+paseo-tasks delegate DOC-12 --preset "Docs editor"
+```
+
+Omit `--project` to manage global presets. Use the owning project for `preset update` and `preset delete`. The CLI and MCP still require an explicit preset for delegation. Use `--default-preset off` or `--auto-start off` with `project update` to clear either setting. Deleting a preset clears its settings, and deleting a project removes its specialists.
+
+The three initial global presets are Codex with high thinking in a new worktree, Claude Sonnet in the default environment, and OpenCode with Gemini at high thinking.
 
 ## Worker report-back
 
@@ -62,7 +78,7 @@ The plugin puts a `paseo-tasks` command on each agent's `PATH`, with `bb-tasks` 
 
 ```
 status                                Show the installed Tasks plugin name and version
-project create|list|show|update       Manage projects, prefixes, Paseo project links, and stages (--stages "A,B,C", "" turns off)
+project create|list|show|update       Manage projects, prefixes, Paseo project links, stages, --default-preset and --auto-start
 folder create|list|update|delete      Group projects into folders
 create                                Create a task (--project, --title, --description, --priority, --due, --label, --parent, --attach)
 context                               Show this folder's project, this session's tasks, and open tasks to pick from
@@ -73,7 +89,7 @@ update <key-or-id>                    Change status, priority, title, descriptio
 move <key-or-id>                      Move a task and its sub-tasks to another project
 comment <key-or-id>                   Add a Markdown comment (--body or --body-file, optional --notify)
 attachment add|get|list|remove        Manage task and comment attachments
-preset list|show|create|update|delete Manage reusable agent execution presets (--check-in "<cron>", off clears)
+preset list|show|create|update|delete Manage global or project presets (--project <prefix-or-id>, --check-in "<cron>", off clears)
 delegate <key>                        Start and attach a new agent from a preset
 attach <key-or-id>                    Attach an agent session (--thread or $PASEO_AGENT_ID)
 detach <key-or-id>                    Detach an agent session
