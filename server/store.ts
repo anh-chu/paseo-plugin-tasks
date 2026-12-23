@@ -72,6 +72,7 @@ interface ProjectRow {
   folder_id: string | null;
   linked_bb_project_id: string | null;
   stages: string | null;
+  default_preset_id: string | null;
   auto_start_preset_id: string | null;
   created_at: string;
 }
@@ -164,6 +165,7 @@ interface TaskThreadRow {
 
 interface PresetRow {
   id: string;
+  project_id: string | null;
   name: string;
   provider_id: string;
   model_id: string;
@@ -384,6 +386,7 @@ function projectFromRow(row: ProjectRow): Project {
     folderId: row.folder_id,
     linkedBbProjectId: row.linked_bb_project_id,
     stages: row.stages ? (JSON.parse(row.stages) as string[]) : [],
+    defaultPresetId: row.default_preset_id,
     autoStartPresetId: row.auto_start_preset_id ?? null,
     createdAt: row.created_at,
   };
@@ -530,6 +533,7 @@ function taskThreadFromRow(row: TaskThreadRow): TaskThread {
 function presetFromRow(row: PresetRow): Preset {
   return {
     id: row.id,
+    projectId: row.project_id,
     name: row.name,
     providerId: row.provider_id,
     modelId: row.model_id,
@@ -800,6 +804,9 @@ export function createTasksStore(db: PluginDatabase) {
 
   function updateProject(id: string, input: UpdateProjectInput): Project {
     const current = requireProject(id);
+    for (const presetId of [input.defaultPresetId, input.autoStartPresetId]) {
+      if (presetId != null) requireProjectPreset(id, presetId);
+    }
     const folderId =
       input.folderId === undefined ? current.folderId : input.folderId;
     if (folderId !== null) requireFolder(folderId);
@@ -812,13 +819,14 @@ export function createTasksStore(db: PluginDatabase) {
         string | null,
         string | null,
         string | null,
+        string | null,
         string,
       ]
     >(
       `
       UPDATE projects
       SET name = ?, prefix = ?, color = ?, folder_id = ?, linked_bb_project_id = ?,
-        stages = ?, auto_start_preset_id = ?
+        stages = ?, default_preset_id = ?, auto_start_preset_id = ?
       WHERE id = ?
     `,
     ).run(
@@ -836,6 +844,7 @@ export function createTasksStore(db: PluginDatabase) {
         ? current.linkedBbProjectId
         : validateLinkedProjectId(input.linkedBbProjectId),
       validateStages(input.stages ?? current.stages),
+      input.defaultPresetId === undefined ? current.defaultPresetId : input.defaultPresetId,
       input.autoStartPresetId === undefined ? current.autoStartPresetId : input.autoStartPresetId,
       id,
     );
@@ -2123,7 +2132,16 @@ export function createTasksStore(db: PluginDatabase) {
     return preset;
   }
 
+  function requireProjectPreset(projectId: string, id: string): Preset {
+    const preset = requirePreset(id);
+    if (preset.projectId !== null && preset.projectId !== projectId) {
+      throw new Error(`Preset not found in this project: ${id}`);
+    }
+    return preset;
+  }
+
   function createPreset(input: CreatePresetInput): Preset {
+    if (input.projectId != null) requireProject(input.projectId);
     const id = createUlid();
     const environment = validatePresetEnvironment(input);
     db.prepare<
@@ -2142,6 +2160,7 @@ export function createTasksStore(db: PluginDatabase) {
         string,
         number,
         string,
+        string | null,
       ]
     >(
       `
@@ -2149,8 +2168,8 @@ export function createTasksStore(db: PluginDatabase) {
         id, name, provider_id, model_id, reasoning_level, service_tier,
         permission_mode,
         environment_kind, base_branch, machine_id, check_in, instructions, builtin,
-        created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        created_at, project_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
     ).run(
       id,
@@ -2167,21 +2186,25 @@ export function createTasksStore(db: PluginDatabase) {
       input.instructions,
       input.builtin ? 1 : 0,
       nowIso(),
+      input.projectId ?? null,
     );
     return requirePreset(id);
   }
 
-  function listPresets(): Preset[] {
+  function listPresets(projectId: string | null = null): Preset[] {
     return db
-      .prepare<[], PresetRow>(
-        "SELECT * FROM presets ORDER BY builtin DESC, name COLLATE NOCASE, id",
+      .prepare<[string | null], PresetRow>(
+        `SELECT * FROM presets WHERE project_id IS NULL OR project_id = ?
+         ORDER BY builtin DESC, name COLLATE NOCASE, id`,
       )
-      .all()
+      .all(projectId)
       .map(presetFromRow);
   }
 
   function updatePreset(id: string, input: UpdatePresetInput): Preset {
     const current = requirePreset(id);
+    // Globals can be used in a project, but only edited in their own scope.
+    if (current.projectId !== (input.projectId ?? null)) throw new Error(`Preset not found: ${id}`);
     const environment = validatePresetEnvironment({
       environmentKind: input.environmentKind ?? current.environmentKind,
       baseBranch:
@@ -2241,11 +2264,14 @@ export function createTasksStore(db: PluginDatabase) {
     return requirePreset(id);
   }
 
-  function deletePreset(id: string): boolean {
-    return (
-      db.prepare<[string]>("DELETE FROM presets WHERE id = ?").run(id).changes >
-      0
-    );
+  function deletePreset(id: string, projectId: string | null = null): boolean {
+    return db.transaction(() => {
+      const deleted = db.prepare("DELETE FROM presets WHERE id = ? AND project_id IS ?").run(id, projectId);
+      if (!deleted.changes) return false;
+      // auto_start_preset_id predates the foreign key on the manual default.
+      db.prepare("UPDATE projects SET auto_start_preset_id = NULL WHERE auto_start_preset_id = ?").run(id);
+      return true;
+    })();
   }
 
   return {
@@ -2316,6 +2342,7 @@ export function createTasksStore(db: PluginDatabase) {
     deleteTaskThread,
     createPreset,
     getPreset,
+    requireProjectPreset,
     listPresets,
     updatePreset,
     deletePreset,

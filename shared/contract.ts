@@ -63,6 +63,7 @@ export const projectSchema = z
     folderId: idSchema.nullable(),
     linkedBbProjectId: nonBlankStringSchema.nullable(),
     stages: z.array(z.string()).default([]),
+    defaultPresetId: idSchema.nullable().default(null),
     autoStartPresetId: idSchema.nullable().default(null),
     createdAt: z.string(),
   })
@@ -176,6 +177,7 @@ export const taskPullRequestSchema = z
 export const presetSchema = z
   .object({
     id: idSchema,
+    projectId: idSchema.nullable().default(null),
     name: z.string(),
     providerId: z.string(),
     modelId: z.string(),
@@ -286,6 +288,7 @@ export const updateProjectInputSchema = z
     folderId: idSchema.nullable().optional(),
     linkedBbProjectId: nonBlankStringSchema.nullable().optional(),
     stages: z.array(z.string()).optional(),
+    defaultPresetId: idSchema.nullable().optional(),
     autoStartPresetId: idSchema.nullable().optional(),
   })
   .strict()
@@ -296,6 +299,7 @@ export const updateProjectInputSchema = z
       input.folderId !== undefined ||
       input.linkedBbProjectId !== undefined ||
       input.stages !== undefined ||
+      input.defaultPresetId !== undefined ||
       input.autoStartPresetId !== undefined,
     { message: "at least one project field must be updated" },
   );
@@ -314,6 +318,7 @@ export const updateLabelInputSchema = z
 export const updatePresetInputSchema = z
   .object({
     presetId: idSchema,
+    projectId: idSchema.nullable().optional(),
     name: nonBlankStringSchema.optional(),
     providerId: nonBlankStringSchema.optional(),
     modelId: nonBlankStringSchema.optional(),
@@ -906,6 +911,7 @@ export const createPresetRpc = defineRpc({
   name: "tasks.create_preset",
   input: z
     .object({
+      projectId: idSchema.nullable().optional(),
       name: nonBlankStringSchema,
       providerId: nonBlankStringSchema,
       modelId: nonBlankStringSchema,
@@ -952,13 +958,13 @@ export const updatePresetRpc = defineRpc({
 
 export const deletePresetRpc = defineRpc({
   name: "tasks.delete_preset",
-  input: z.object({ presetId: idSchema }).strict(),
+  input: z.object({ presetId: idSchema, projectId: idSchema.nullable().optional() }).strict(),
   output: z.object({ deleted: z.boolean() }).strict(),
 });
 
 export const listPresetsRpc = defineRpc({
   name: "tasks.list_presets",
-  input: z.object({}).strict(),
+  input: z.object({ projectId: idSchema.nullable().optional() }).strict(),
   output: z.object({ presets: z.array(presetSchema) }).strict(),
 });
 

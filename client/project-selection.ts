@@ -1,6 +1,23 @@
 // Only the main Tasks screen remembers manual choices, for this client session.
 const lastProject = new Map<string, string>();
 
+// Task details can stay mounted while switching tasks or moving one between projects.
+export function selectedPreset(
+  presets: readonly { id: string }[],
+  task: { id: string; projectId: string },
+  defaultId: string | null,
+  choice: { taskId: string; projectId: string; presetId: string } | null,
+) {
+  if (
+    choice?.taskId === task.id &&
+    choice.projectId === task.projectId &&
+    presets.some((p) => p.id === choice.presetId)
+  ) {
+    return choice.presetId;
+  }
+  return presets.find((p) => p.id === defaultId)?.id ?? presets[0]?.id ?? null;
+}
+
 export interface MainScreen {
   hostId: string;
   params: { projectId?: string; taskKey?: string };

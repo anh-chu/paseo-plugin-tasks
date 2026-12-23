@@ -34,6 +34,7 @@ export interface Project {
   folderId: string | null;
   linkedBbProjectId: string | null;
   stages: string[];
+  defaultPresetId: string | null;
   // Moving a task into Todo delegates it with this preset; null turns it off.
   autoStartPresetId: string | null;
   createdAt: string;
@@ -119,6 +120,7 @@ export interface TaskThread {
 
 export interface Preset {
   id: string;
+  projectId: string | null;
   name: string;
   providerId: string;
   modelId: string;
@@ -166,6 +168,7 @@ export interface UpdateProjectInput {
   folderId?: string | null;
   linkedBbProjectId?: string | null;
   stages?: readonly string[];
+  defaultPresetId?: string | null;
   autoStartPresetId?: string | null;
 }
 
@@ -271,6 +274,7 @@ export interface UpsertTaskThreadInput {
 }
 
 export interface CreatePresetInput {
+  projectId?: string | null;
   name: string;
   providerId: string;
   modelId: string;
@@ -286,6 +290,7 @@ export interface CreatePresetInput {
 }
 
 export interface UpdatePresetInput {
+  projectId?: string | null;
   name?: string;
   providerId?: string;
   modelId?: string;

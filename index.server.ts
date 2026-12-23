@@ -418,10 +418,10 @@ export default function contribute(server: PluginServerContext) {
     capturePaseo(paseo);
     return domain.deletePreset(input);
   });
-  server.handle(listPresetsRpc, (_input, { paseo }) => {
+  server.handle(listPresetsRpc, (input, { paseo }) => {
     capturePaseo(paseo);
     store.ensureDefaultPresets();
-    return domain.listPresets();
+    return domain.listPresets(input.projectId);
   });
   server.handle(listProviderCatalogRpc, (_input, { paseo }) => {
     capturePaseo(paseo);

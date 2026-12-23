@@ -489,10 +489,11 @@ export function ManageModal({
     queryFn: () => listPaseoProjects({}),
     enabled: open,
   });
+  const [presetProjectId, setPresetProjectId] = useState<string | null>(null);
   const presetsQuery = useQuery({
-    queryKey: ["tasks", "presets"],
-    queryFn: () => listPresets({}),
-    enabled: open,
+    queryKey: ["tasks", "presets", presetProjectId],
+    queryFn: () => listPresets({ projectId: presetProjectId }),
+    enabled: open && tab === "presets",
   });
   const providerCatalogQuery = useQuery({
     queryKey: ["tasks", "providerCatalog"],
@@ -504,6 +505,9 @@ export function ManageModal({
   const folders = foldersQuery.data?.folders ?? [];
   const paseoProjects = paseoProjectsQuery.data?.bbProjects ?? [];
   const presets = presetsQuery.data?.presets ?? [];
+  const presetProject = projects.find((p) => p.id === presetProjectId);
+  const scopeName = presetProjectId === null ? "Global" : presetProject?.prefix;
+  const ownedPresets = presets.filter((p) => p.projectId === presetProjectId);
   const providerCatalog = providerCatalogQuery.data?.providers ?? [];
 
   // Project creation form state
@@ -604,14 +608,55 @@ export function ManageModal({
     }
   }
 
-  async function handleAutoStart(project: Project, presetId: string | null) {
-    if (project.autoStartPresetId === presetId) return;
+  async function setProjectPreset(
+    field: "defaultPresetId" | "autoStartPresetId",
+    presetId: string | null,
+  ) {
+    if (!presetProject || presetProject[field] === presetId) return;
     try {
-      await updateProject({ projectId: project.id, autoStartPresetId: presetId });
+      await updateProject({ projectId: presetProject.id, [field]: presetId });
       invalidateAll();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     }
+  }
+
+  function presetChoices(
+    label: string,
+    empty: string,
+    options: { id: string; name: string }[],
+    selected: string | null,
+    choose: (id: string | null) => void,
+  ) {
+    return (
+      <View style={{ gap: 4 }}>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{label}</Text>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+          {[{ id: null, name: empty }, ...options].map(({ id, name }) => {
+            const active = selected === id;
+            return (
+              <Pressable
+                key={id ?? "none"}
+                accessibilityRole="button"
+                accessibilityLabel={`${label} · ${name}`}
+                accessibilityState={{ selected: active }}
+                onPress={() => choose(id)}
+                style={{
+                  paddingHorizontal: 8,
+                  paddingVertical: 4,
+                  borderRadius: 6,
+                  backgroundColor: active ? theme.colors.accent : theme.colors.surface2,
+                }}
+              >
+                <Text style={{ color: active ? theme.colors.accentForeground : theme.colors.foreground, fontSize: 11 }}>
+                  {name}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+    );
   }
 
   async function handleSavePrefix(project: Project) {
@@ -661,6 +706,7 @@ export function ManageModal({
     }
     try {
       const res = await createPreset({
+        projectId: presetProjectId,
         name: presetName.trim(),
         providerId: presetProvider.trim(),
         modelId: presetModel.trim(),
@@ -745,7 +791,7 @@ export function ManageModal({
                   fontWeight: tab === "presets" ? "700" : "500",
                 }}
               >
-                Delegation Presets ({presets.length})
+                Delegation Presets{tab === "presets" ? ` (${ownedPresets.length})` : ""}
               </Text>
             </Pressable>
           </View>
@@ -983,40 +1029,21 @@ export function ManageModal({
                       />
                     </View>
 
-                    <View style={{ gap: 4 }}>
-                      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
-                        Start tasks moved to Todo with
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => {
+                        setPresetProjectId(p.id);
+                        setTab("presets");
+                      }}
+                      style={{
+                        alignSelf: "flex-start", paddingVertical: 6, paddingHorizontal: 8,
+                        borderRadius: 6, backgroundColor: theme.colors.surface1,
+                      }}
+                    >
+                      <Text style={{ color: theme.colors.foreground, fontSize: 12 }}>
+                        Manage presets and defaults · Todo auto-start {p.autoStartPresetId ? "on" : "off"}
                       </Text>
-                      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
-                        {[{ id: null as string | null, name: "Nobody" }, ...presets].map((preset) => {
-                          const active = p.autoStartPresetId === preset.id;
-                          return (
-                            <Pressable
-                              key={preset.id ?? "none"}
-                              accessibilityRole="button"
-                              accessibilityState={{ selected: active }}
-                              onPress={() => void handleAutoStart(p, preset.id)}
-                              style={{
-                                paddingHorizontal: 8,
-                                paddingVertical: 4,
-                                borderRadius: 6,
-                                backgroundColor: active ? theme.colors.accent : theme.colors.surface1,
-                              }}
-                            >
-                              <Text
-                                style={{
-                                  color: active ? theme.colors.accentForeground : theme.colors.foregroundMuted,
-                                  fontSize: 11,
-                                  fontWeight: active ? "700" : "400",
-                                }}
-                              >
-                                {preset.name}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    </View>
+                    </Pressable>
                   </View>
                 ))}
               </View>
@@ -1484,7 +1511,26 @@ export function ManageModal({
           ) : (
             /* Presets Tab */
             <View style={{ gap: 14 }}>
-              {presets.map((preset) => (
+              {presetChoices(
+                "Manage and create presets for",
+                "Global",
+                projects.map((p) => ({ id: p.id, name: p.prefix })),
+                presetProjectId,
+                setPresetProjectId,
+              )}
+              {presetProject ? (
+                <>
+                  {presetChoices(
+                    "Default for manual dispatch", "First available", presets,
+                    presetProject.defaultPresetId, (id) => void setProjectPreset("defaultPresetId", id),
+                  )}
+                  {presetChoices(
+                    "Start tasks moved to Todo with", "Nobody", presets,
+                    presetProject.autoStartPresetId, (id) => void setProjectPreset("autoStartPresetId", id),
+                  )}
+                </>
+              ) : null}
+              {ownedPresets.map((preset) => (
                 <View
                   key={preset.id}
                   style={{
@@ -1513,7 +1559,7 @@ export function ManageModal({
                     <Pressable
                       accessibilityRole="button"
                       onPress={async () => {
-                        await deletePreset({ presetId: preset.id });
+                        await deletePreset({ presetId: preset.id, projectId: presetProjectId });
                         invalidateAll();
                       }}
                     >
@@ -1574,13 +1620,13 @@ export function ManageModal({
                     fontWeight: "700",
                   }}
                 >
-                  New Execution Preset
+                  New Execution Preset · {scopeName ?? "Select a project"}
                 </Text>
 
                 <TextInput
                   value={presetName}
                   onChangeText={setPresetName}
-                  placeholder="Preset name (e.g. Codex · High · Worktree)"
+                  placeholder="Preset name (unique across projects)"
                   placeholderTextColor={theme.colors.foregroundMuted}
                   style={{
                     paddingHorizontal: 10,
@@ -1831,6 +1877,7 @@ export function ManageModal({
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => void handleCreatePreset()}
+                  disabled={!scopeName}
                   style={{
                     paddingVertical: 9,
                     borderRadius: 8,
@@ -1845,7 +1892,7 @@ export function ManageModal({
                       fontWeight: "700",
                     }}
                   >
-                    Create Preset
+                    {scopeName ? `Create preset · ${scopeName}` : "Select a project"}
                   </Text>
                 </Pressable>
               </View>

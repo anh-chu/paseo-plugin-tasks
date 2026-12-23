@@ -153,6 +153,73 @@ describe("paseo-plugin-tasks", () => {
     store.ensureDefaultPresets();
   });
 
+  it("lists project presets alongside globals and dispatches with the specialist's settings", async () => {
+    domain.createProject({ name: "DOC", prefix: "OTHER", color: "blue" });
+    const project = domain.createProject({ name: "Docs", prefix: "DOC", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
+    const globals = domain.listPresets().presets;
+    const cli = (...args: string[]) => runTasksCli([...args, "--json"], store, domain);
+    expect((await cli("preset", "list", "--project")).exitCode).not.toBe(0);
+    const result = await cli(
+      "preset", "create", "--project", "DOC", "--name", "Editor",
+      "--provider", "codex", "--model", "editor-model", "--instructions", "Check the glossary.",
+    );
+    expect(result.exitCode).toBe(0);
+    const { preset } = JSON.parse(result.stdout);
+    expect(preset.projectId).toBe(project.id);
+    expect(JSON.parse((await cli("preset", "list")).stdout).presets).toEqual(globals);
+    const visible = await cli("preset", "list", "--project", project.id);
+    expect(JSON.parse(visible.stdout).presets).toEqual(expect.arrayContaining([...globals, preset]));
+    expect((await cli("preset", "delete", globals[0]!.id, "--project", "DOC")).exitCode).not.toBe(0);
+    expect((await cli("preset", "update", "Editor", "--project", "DOC", "--reasoning", "medium")).exitCode).toBe(0);
+
+    expect((await cli("project", "update", "DOC", "--default-preset", "Editor")).exitCode).toBe(0);
+    expect(store.tasks.getProject(project.id)).toMatchObject({ defaultPresetId: preset.id, autoStartPresetId: null });
+    const created = domain.createTask({ projectId: project.id, title: "Proofread", status: "todo" });
+    if (!created.ok) throw new Error("task creation failed");
+    expect((await cli("delegate", created.task.key)).exitCode).not.toBe(0);
+    expect((await cli("delegate", created.task.key, "--preset", "Editor")).exitCode).toBe(0);
+    expect(createdAgents).toHaveLength(1);
+    expect(createdAgents[0]?.config).toMatchObject({ provider: "codex/editor-model", thinkingOptionId: "medium" });
+    expect(createdAgents[0]?.prompt).toContain("Check the glossary.");
+
+    expect((await cli("project", "update", "DOC", "--auto-start", preset.id, "--default-preset", "off")).exitCode).toBe(0);
+    expect(store.tasks.getProject(project.id)).toMatchObject({ defaultPresetId: null, autoStartPresetId: preset.id });
+    domain.updateProject({ projectId: project.id, defaultPresetId: preset.id });
+    expect((await cli("preset", "delete", preset.id, "--project", "DOC")).exitCode).toBe(0);
+    expect(store.tasks.getProject(project.id)).toMatchObject({ defaultPresetId: null, autoStartPresetId: null });
+  });
+
+  it("rejects another project's preset before dispatch, handover or project assignment", async () => {
+    const owner = domain.createProject({ name: "Docs", prefix: "DOC", color: "blue" }).project;
+    const other = domain.createProject({ name: "App", prefix: "APP", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
+    const { preset } = domain.createPreset({
+      projectId: owner.id, name: "Editor", providerId: "codex", modelId: "editor-model", reasoningLevel: "high", permissionMode: "auto",
+    });
+    expect(domain.listPresets(other.id)).toEqual(domain.listPresets());
+    expect(() => domain.updatePreset({ presetId: preset.id, name: "Global" })).toThrow("Preset not found");
+    expect(domain.deletePreset({ presetId: preset.id, projectId: other.id }).deleted).toBe(false);
+    expect((await runTasksCli(["preset", "show", preset.id], store, domain)).exitCode).not.toBe(0);
+    expect((await runTasksCli(["preset", "show", preset.id, "--project", "APP"], store, domain)).exitCode).not.toBe(0);
+    expect(() => domain.updateProject({ projectId: other.id, defaultPresetId: preset.id })).toThrow("Preset not found");
+    expect(() => domain.updateProject({ projectId: other.id, autoStartPresetId: preset.id })).toThrow("Preset not found");
+
+    const created = domain.createTask({ projectId: owner.id, title: "Build" });
+    if (!created.ok) throw new Error("task creation failed");
+    domain.moveTaskToProject({ taskId: created.task.id, projectId: other.id });
+    // The old key still resolves, but the destination project's scope now applies.
+    const oldKey = await runTasksCli(["delegate", created.task.key, "--preset", preset.id], store, domain);
+    expect(oldKey.stderr).toMatch(/preset not found/i);
+    const dispatch = { taskId: created.task.id, presetId: preset.id };
+    await expect(domain.delegate(dispatch)).rejects.toThrow("Preset not found");
+    await expect(domain.delegate({ ...dispatch, threadId: "live" })).rejects.toThrow("Preset not found");
+    expect(createdWorkspaces).toHaveLength(0);
+    expect(sentPrompts).toHaveLength(0);
+
+    domain.updateProject({ projectId: owner.id, defaultPresetId: preset.id });
+    await domain.deleteProject({ projectId: owner.id });
+    expect(store.tasks.getPreset(preset.id)).toBeUndefined();
+  });
+
   it("does not require or ask for evidence when the setting is off", async () => {
     const off = createDomainHandlers(store, () => mockPaseo as never);
     const project = off.createProject({ name: "Off", prefix: "OFF", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
@@ -707,11 +774,10 @@ describe("paseo-plugin-tasks", () => {
     const project = domain.createProject({ name: "Legacy", prefix: "LEG", color: "blue" }).project;
     const created = domain.createTask({ projectId: project.id, title: "Old task", createdByThreadId: "s9" });
     if (!created.ok) throw new Error("task not created");
-    const version = (store.db.prepare("SELECT MAX(version) AS v FROM schema_version").get() as { v: number }).v;
     store.db.exec(`
       DROP INDEX idx_tasks_created_by_thread;
       ALTER TABLE tasks DROP COLUMN created_by_thread_id;
-      DELETE FROM schema_version WHERE version = ${version};
+      DELETE FROM schema_version WHERE version = 12;
     `);
     store.db.close();
 
@@ -721,6 +787,25 @@ describe("paseo-plugin-tasks", () => {
     const next = domain.createTask({ projectId: project.id, title: "New", createdByThreadId: "s2" });
     if (!next.ok) throw new Error("task not created");
     expect(next.task.createdByThreadId).toBe("s2");
+  });
+
+  it("keeps existing presets global and preserves Todo automation on upgrade", () => {
+    const presets = domain.listPresets().presets;
+    const project = domain.createProject({ name: "Legacy", prefix: "LEG", color: "blue" }).project;
+    domain.updateProject({ projectId: project.id, autoStartPresetId: presets[0]!.id });
+    store.db.exec(`
+      ALTER TABLE projects DROP COLUMN default_preset_id;
+      ALTER TABLE presets DROP COLUMN project_id;
+      DELETE FROM schema_version WHERE version = 13;
+    `);
+    store.db.close();
+
+    store = createApiStore(openTasksDatabase(join(tempDir, "tasks.db")), tempDir);
+    expect(store.tasks.listPresets()).toEqual(presets);
+    expect(store.tasks.listPresets(project.id)).toEqual(presets);
+    expect(store.tasks.getProject(project.id)).toMatchObject({
+      defaultPresetId: null, autoStartPresetId: presets[0]!.id,
+    });
   });
 
   it("validates project stages", () => {

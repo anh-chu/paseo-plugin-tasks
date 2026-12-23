@@ -61,6 +61,7 @@ import {
   ThreadLiveStatusBadge,
 } from "./badges";
 import { MenuButton } from "./menu";
+import { selectedPreset } from "./project-selection";
 
 export interface TaskDetailViewProps {
   taskKey: string;
@@ -118,6 +119,7 @@ export function TaskDetailView({
   const projectsQuery = useQuery({
     queryKey: ["tasks", "projects"],
     queryFn: () => listProjects({}),
+    refetchInterval: 4000,
   });
 
   const labelsQuery = useQuery({
@@ -168,8 +170,10 @@ export function TaskDetailView({
   });
 
   const presetsQuery = useQuery({
-    queryKey: ["tasks", "presets"],
-    queryFn: () => listPresets({}),
+    queryKey: ["tasks", "presets", task?.projectId],
+    queryFn: () => listPresets({ projectId: task!.projectId }),
+    enabled: Boolean(task?.projectId),
+    refetchInterval: 4000,
   });
 
   const [editingHeader, setEditingHeader] = useState(false);
@@ -182,11 +186,20 @@ export function TaskDetailView({
   const [notifyAgent, setNotifyAgent] = useState(true);
   const [postingComment, setPostingComment] = useState(false);
 
-  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
+  const [presetChoice, setPresetChoice] = useState<{
+    taskId: string;
+    projectId: string;
+    presetId: string;
+  } | null>(null);
   const [extraInstructions, setExtraInstructions] = useState("");
   // null: start a new agent; otherwise hand the preset to this attached session.
-  const [delegateTarget, setDelegateTarget] = useState<string | null>(null);
+  const [targetThreadId, setDelegateTarget] = useState<string | null>(null);
   const [delegating, setDelegating] = useState(false);
+
+  useEffect(() => {
+    setDelegateTarget(null);
+    setExtraInstructions("");
+  }, [taskKey, task?.projectId]);
 
   const [showAttachAgent, setShowAttachAgent] = useState(false);
   const [agentSearchQuery, setAgentSearchQuery] = useState("");
@@ -210,11 +223,6 @@ export function TaskDetailView({
   }, [task, editingHeader]);
 
   const presets = presetsQuery.data?.presets ?? [];
-  useEffect(() => {
-    if (!selectedPresetId && presets.length > 0) {
-      setSelectedPresetId(presets[0]!.id);
-    }
-  }, [presets, selectedPresetId]);
 
   const invalidateAll = () => {
     void queryClient.invalidateQueries({ queryKey: ["tasks"] });
@@ -279,6 +287,9 @@ export function TaskDetailView({
   const inUnsorted =
     projects.find((p) => p.id === task?.projectId)?.prefix === UNSORTED_PREFIX;
   const currentProject = projects.find((p) => p.id === task.projectId);
+  const selectedPresetId = currentProject
+    ? selectedPreset(presets, task, currentProject.defaultPresetId, presetChoice)
+    : null;
   const projectLabels = labelsQuery.data?.labels ?? [];
   const subtasks = subtasksQuery.data?.tasks ?? [];
   const comments = commentsQuery.data?.comments ?? [];
@@ -287,6 +298,7 @@ export function TaskDetailView({
   const liveSessions = taskThreads
     .filter((tt) => tt.liveStatus !== "completed" && tt.liveStatus !== "failed")
     .map((tt) => ({ threadId: tt.threadId as string | null, title: tt.title }));
+  const delegateTarget = liveSessions.find((s) => s.threadId === targetThreadId)?.threadId ?? null;
   const pullRequests = pullRequestsQuery.data?.pullRequests ?? [];
 
   const latestAgentComment = [...comments]
@@ -1005,7 +1017,10 @@ export function TaskDetailView({
               <Pressable
                 key={preset.id}
                 accessibilityRole="button"
-                onPress={() => setSelectedPresetId(preset.id)}
+                accessibilityState={{ selected: active }}
+                onPress={() =>
+                  setPresetChoice({ taskId: task.id, projectId: task.projectId, presetId: preset.id })
+                }
                 style={{
                   paddingHorizontal: 9,
                   paddingVertical: 5,
@@ -1028,7 +1043,7 @@ export function TaskDetailView({
                     fontWeight: active ? "700" : "500",
                   }}
                 >
-                  {preset.name}
+                  {preset.projectId && currentProject ? `${currentProject.prefix} · ` : ""}{preset.name}
                 </Text>
               </Pressable>
             );

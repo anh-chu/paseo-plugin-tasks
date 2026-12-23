@@ -264,7 +264,7 @@ const MCP_TOOLS = [
         },
         preset: {
           type: "string",
-          description: "Preset name or ID from paseo-tasks preset list",
+          description: "Global or project preset name or ID from paseo-tasks preset list --project <task project prefix>",
         },
         instructions: {
           type: "string",
