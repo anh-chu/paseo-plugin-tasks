@@ -1,7 +1,6 @@
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 type PaseoApi = PluginHandlerContext["paseo"];
 import type {
-  PluginLifecycleEvents,
   PluginServerContext,
 } from "@getpaseo/plugin/server";
 import { execFile } from "node:child_process";
@@ -2402,12 +2401,18 @@ export function transitionTrackedThread(
   }
 }
 
-type TurnTimeline = PluginLifecycleEvents["agent.turn_ended"]["timeline"];
-
-function lastAssistantExcerpt(timeline: TurnTimeline): string | null {
-  for (let index = timeline.length - 1; index >= 0; index -= 1) {
-    const item = timeline[index]!;
-    if (item.type !== "assistant_message") continue;
+async function lastAssistantExcerpt(
+  paseo: PaseoApi,
+  agentId: string,
+  turnId: string | null,
+): Promise<string | null> {
+  if (!turnId) return null;
+  const { entries } = await paseo.agents
+    .ref(agentId)
+    .timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true });
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const { item, turnId: entryTurnId } = entries[index]!;
+    if (entryTurnId !== turnId || item.type !== "assistant_message") continue;
     const text = item.text.trim();
     if (!text) continue;
     return text.length > STOP_EXCERPT_LENGTH
@@ -2681,8 +2686,9 @@ export function registerLifecycleHooks(
     transitionTrackedThread(store, agent.id, "working");
   });
 
-  server.on("agent.turn_ended", async ({ agent, outcome, timeline }, { paseo }) => {
+  server.on("agent.turn_ended", async ({ agent, turnId, outcome }, { paseo }) => {
     onPaseoCaptured(paseo);
+    if (store.tasks.listTaskThreadsByThreadId(agent.id).length === 0) return;
     store.tasks.setTaskThreadsWaiting(agent.id, false);
     const silent = (await reportSilentStops())
       ? silentWorkerThreads(store, agent.id)
@@ -2692,7 +2698,7 @@ export function registerLifecycleHooks(
     } else {
       transitionTrackedThread(store, agent.id, "idle");
     }
-    const excerpt = lastAssistantExcerpt(timeline);
+    const excerpt = await lastAssistantExcerpt(paseo, agent.id, turnId);
     if (excerpt) store.tasks.setTaskThreadsLastMessage(agent.id, excerpt);
     for (const stop of silent) {
       await reportSilentStop(paseo, store, stop, excerpt, outcome.kind === "failed");

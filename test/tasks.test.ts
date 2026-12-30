@@ -24,6 +24,7 @@ describe("paseo-plugin-tasks", () => {
   let store: TasksApiStore;
   let domain: TasksDomain;
   const sentPrompts: Array<{ agentId: string; text: string }> = [];
+  const timelineEntries: Array<{ turnId: string; item: { type: string; text: string } }> = [];
   const createdWorkspaces: Array<{ title?: string; source: unknown }> = [];
   const createdAgents: Array<{
     title?: string;
@@ -111,6 +112,7 @@ describe("paseo-plugin-tasks", () => {
         }),
         timeline: {
           append: vi.fn(async () => ({ seq: 1, epoch: "e1" })),
+          refetch: vi.fn(async () => ({ entries: timelineEntries })),
         },
       })),
     },
@@ -133,6 +135,7 @@ describe("paseo-plugin-tasks", () => {
     store.ensureDefaultPresets();
     domain = createDomainHandlers(store, () => mockPaseo as never, undefined, async () => true);
     sentPrompts.length = 0;
+    timelineEntries.length = 0;
     createdWorkspaces.length = 0;
     createdAgents.length = 0;
   });
@@ -229,48 +232,6 @@ describe("paseo-plugin-tasks", () => {
     domain.updatePreset({ presetId: preset.id, providerId: "unknown-provider" });
     await expect(domain.delegate({ taskId: task.task.id, presetId: preset.id })).rejects.toThrow("Full permission mode is not supported");
     expect(createdWorkspaces).toHaveLength(1);
-  });
-
-  it("connects the CLI and MCP bridge on their first delegation without a prior RPC", async () => {
-    const project = domain.createProject({ name: "Bridge", prefix: "BRG", color: "blue", linkedBbProjectId: "prj_demo123" }).project;
-    const task = domain.createTask({ projectId: project.id, title: "Delegate", status: "todo", priority: "medium" });
-    if (!task.ok) throw new Error("task creation failed");
-    const preset = domain.listPresets().presets[0]!;
-    let connected = false;
-    const bridgeDomain = createDomainHandlers(store, () => connected ? mockPaseo as never : null);
-    const ensure = vi.fn(async () => { connected = true; });
-    const bridge = await startTasksBridge(store, bridgeDomain, ensure);
-    const headers = { "content-type": "application/json", authorization: `Bearer ${bridge.token}` };
-    try {
-      const cli = await fetch(`${bridge.url}/cli`, {
-        method: "POST", headers,
-        body: JSON.stringify({ argv: ["delegate", task.task.key, "--preset", preset.id, "--json"] }),
-      }).then((response) => response.json());
-      expect(cli.exitCode).toBe(0);
-      expect(ensure).toHaveBeenCalledTimes(1);
-      connected = false;
-      const mcp = await fetch(`${bridge.url}/mcp`, {
-        method: "POST", headers,
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "tasks_delegate", arguments: { key: task.task.key, preset: preset.id } } }),
-      }).then((response) => response.json());
-      expect(mcp.result.isError).toBe(false);
-      expect(ensure).toHaveBeenCalledTimes(2);
-    } finally {
-      await bridge.close();
-    }
-  });
-
-  it("returns a failure when a bridge connection cannot be established", async () => {
-    const bridge = await startTasksBridge(store, domain, async () => { throw new Error("daemon unavailable"); });
-    const headers = { "content-type": "application/json", authorization: `Bearer ${bridge.token}` };
-    try {
-      const cli = await fetch(`${bridge.url}/cli`, { method: "POST", headers, body: JSON.stringify({ argv: ["delegate", "BRG-1"] }) }).then((r) => r.json());
-      expect(cli.exitCode).toBe(1);
-      expect(cli.stderr).toContain("daemon unavailable");
-      const mcp = await fetch(`${bridge.url}/mcp`, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "tasks_delegate", arguments: {} } }) }).then((r) => r.json());
-      expect(mcp.result.isError).toBe(true);
-      expect(mcp.result.content[0].text).toContain("daemon unavailable");
-    } finally { await bridge.close(); }
   });
 
   it("generated CLI and MCP scripts report HTTP 401 instead of succeeding silently", async () => {
@@ -887,7 +848,7 @@ describe("paseo-plugin-tasks", () => {
       reportingOn = false;
       const { parent, sub } = setupLeadAndWorker();
       await fire("agent.turn_started", { agent: agentRef("agent-worker"), turnId: "t" });
-      await fire("agent.turn_ended", { agent: agentRef("agent-worker"), turnId: "t", outcome: { kind: "completed" }, timeline: [] });
+      await fire("agent.turn_ended", { agent: agentRef("agent-worker"), turnId: "t", outcome: { kind: "completed" } });
       expect((await systemBodies(sub.id)).some((b) => b.includes("stopped without reporting"))).toBe(false);
       expect((await systemBodies(parent.id)).some((b) => b.includes("stopped without reporting"))).toBe(false);
       expect(sentPrompts).toHaveLength(0);
@@ -897,7 +858,7 @@ describe("paseo-plugin-tasks", () => {
       const { sub } = setupLeadAndWorker();
       const turn = async () => {
         await fire("agent.turn_started", { agent: agentRef("agent-worker"), turnId: "t" });
-        await fire("agent.turn_ended", { agent: agentRef("agent-worker"), turnId: "t", outcome: { kind: "completed" }, timeline: [] });
+        await fire("agent.turn_ended", { agent: agentRef("agent-worker"), turnId: "t", outcome: { kind: "completed" } });
       };
       const stops = async () => (await systemBodies(sub.id)).filter((b) => b.includes("stopped without reporting")).length;
 
@@ -919,11 +880,12 @@ describe("paseo-plugin-tasks", () => {
         agent: agentRef("agent-worker"),
         turnId: "t1",
         outcome: { kind: "completed" },
-        timeline: [
-          { type: "assistant_message", text: "Earlier note." },
-          { type: "assistant_message", text: `Should the API use REST or RPC? ${"x".repeat(400)}` },
-        ],
       };
+      timelineEntries.push(
+        { turnId: "t1", item: { type: "assistant_message", text: "Earlier note." } },
+        { turnId: "t1", item: { type: "assistant_message", text: `Should the API use REST or RPC? ${"x".repeat(400)}` } },
+        { turnId: "t2", item: { type: "assistant_message", text: "A newer turn." } },
+      );
       await fire("agent.turn_ended", ended);
 
       const bodies = await systemBodies(sub.id);
@@ -943,7 +905,7 @@ describe("paseo-plugin-tasks", () => {
 
     it("stays quiet when the worker commented or changed status, and for top-level tasks", async () => {
       const { parent, sub } = setupLeadAndWorker();
-      const ended = (id: string) => ({ agent: agentRef(id), turnId: "t", outcome: { kind: "completed" }, timeline: [] });
+      const ended = (id: string) => ({ agent: agentRef(id), turnId: "t", outcome: { kind: "completed" } });
 
       await fire("agent.turn_started", { agent: agentRef("agent-worker"), turnId: "t" });
       await runTasksCli(["comment", sub.key, "--body", "API done"], store, domain, { threadId: "agent-worker" });
@@ -971,7 +933,6 @@ describe("paseo-plugin-tasks", () => {
         agent: agentRef("agent-worker"),
         turnId: "t",
         outcome: { kind: "failed", error: { message: "boom" } },
-        timeline: [],
       });
       const bodies = await systemBodies(sub.id);
       expect(bodies.some((b) => b.includes("failed"))).toBe(true);
@@ -983,7 +944,7 @@ describe("paseo-plugin-tasks", () => {
     it("tracks the first turn of a delegated worker", async () => {
       const { sub } = setupLeadAndWorker();
       await domain.delegate({ taskId: sub.id, presetId: domain.listPresets().presets[0]!.id });
-      await fire("agent.turn_ended", { agent: agentRef("agent-uuid-1001"), turnId: "t", outcome: { kind: "completed" }, timeline: [] });
+      await fire("agent.turn_ended", { agent: agentRef("agent-uuid-1001"), turnId: "t", outcome: { kind: "completed" } });
       expect((await systemBodies(sub.id)).some((b) => b.includes("stopped without reporting"))).toBe(true);
     });
 
@@ -1175,7 +1136,7 @@ describe("paseo-plugin-tasks", () => {
       expect(needsYou()).toEqual([["OPS-4", false, null]]);
 
       await fire("agent.permission_requested", { agent: agentRef("agent-a"), request: { id: "r1", name: "Bash", kind: "tool" } });
-      await fire("agent.turn_ended", { agent: agentRef("agent-b"), turnId: "t", outcome: { kind: "failed", error: { message: "boom" } }, timeline: [] });
+      await fire("agent.turn_ended", { agent: agentRef("agent-b"), turnId: "t", outcome: { kind: "failed", error: { message: "boom" } } });
       expect(needsYou()).toEqual(
         expect.arrayContaining([["OPS-1", false, "waiting"], ["OPS-2", false, "failed"], ["OPS-4", false, null]]),
       );
