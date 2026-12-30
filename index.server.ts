@@ -60,7 +60,6 @@ import {
 import { tasksSettings } from "./shared/settings";
 import { resolveNodeCommand } from "./server/node-bin";
 import { startTasksBridge, type TasksBridgeHandle } from "./server/bridge";
-import { connectBridgeDaemon } from "./server/daemon-connection";
 import {
   createApiStore,
   createDomainHandlers,
@@ -75,14 +74,12 @@ export default function contribute(server: PluginServerContext) {
   const store = createApiStore();
   store.ensureDefaultPresets();
 
-  let latestPaseo: PaseoApi | null = null;
+  // Paseo revokes a handler's own `paseo` when the handler returns, so the
+  // bridge, the sweep, and everything else that outlives one use the plugin's client.
   const reconcileOnce = reconcileOnFirstCapture(store);
-  const capturePaseo = (paseo: PaseoApi) => {
-    latestPaseo = paseo;
-    reconcileOnce(paseo);
-  };
+  const capturePaseo = (_paseo: PaseoApi) => reconcileOnce(server.paseo);
 
-  const domain = createDomainHandlers(store, () => latestPaseo, undefined, async () => {
+  const domain = createDomainHandlers(store, () => server.paseo, undefined, async () => {
     const current = await settings.read();
     return current.status === "ready" && current.values.requireReviewEvidence;
   }, async () => {
@@ -90,22 +87,9 @@ export default function contribute(server: PluginServerContext) {
     return current.status === "ready" && current.values.allowTaskDelete;
   });
 
-  let bridgeConnection: Awaited<ReturnType<typeof connectBridgeDaemon>> | null = null;
-  let bridgeConnecting: Promise<void> | null = null;
-  const ensureBridgePaseo = async () => {
-    if (latestPaseo) return;
-    if (!bridgeConnecting) {
-      bridgeConnecting = connectBridgeDaemon().then((connection) => {
-        bridgeConnection = connection;
-        if (!latestPaseo) capturePaseo(connection.paseo);
-      }).finally(() => { bridgeConnecting = null; });
-    }
-    await bridgeConnecting;
-  };
-
   let bridge: TasksBridgeHandle | null = null;
   const nodeCommand = resolveNodeCommand();
-  const bridgeReady = startTasksBridge(store, domain, ensureBridgePaseo)
+  const bridgeReady = startTasksBridge(store, domain)
     .then((handle) => {
       bridge = handle;
       return handle;
@@ -208,8 +192,7 @@ export default function contribute(server: PluginServerContext) {
 
   // Once a minute, flag in-progress tasks whose agents have all gone quiet.
   const stoppedSweep = setInterval(() => {
-    if (!latestPaseo) return;
-    sweepStoppedTasks(store, latestPaseo).catch((error) =>
+    sweepStoppedTasks(store, server.paseo).catch((error) =>
       console.error("Tasks: stopped-task check failed:", error),
     );
   }, 60_000);
@@ -447,8 +430,6 @@ export default function contribute(server: PluginServerContext) {
     clearInterval(stoppedSweep);
     const activeBridge = bridge ?? (await bridgeReady);
     await activeBridge?.close();
-    await bridgeConnecting?.catch(() => {});
-    await bridgeConnection?.close();
     store.db.close();
   };
 }
